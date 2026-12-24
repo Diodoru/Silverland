@@ -12,8 +12,8 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 |---|---|---|
 | P0 | Dépôt, règles, ADR, CI ; prises DI et écoute des témoins | en cours |
 | P1a | Coque VST3 : gains, slot IR, éditeur simple | en cours |
-| P1b | Trois triodes, tone stack, puissance simple | à venir |
-| P1c | Inverseur, mémoire de grille, contre-réaction | à venir |
+| P1b | Outil de rendu et de mesure `lab`, puis trois triodes, tone stack, puissance simple | à venir |
+| P1c | Inverseur, mémoire de grille, contre-réaction, un par un et débrayables | à venir |
 | P2 | MVP et calibration à l'oreille | à venir |
 | P3 | Façade, Presence, reverb, sag, switches Dirty et boosts | à venir |
 
