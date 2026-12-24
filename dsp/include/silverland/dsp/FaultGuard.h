@@ -28,6 +28,7 @@ private:
 };
 
 /// The last stage of the chain: nothing leaves above 0 dBFS, whatever happened before.
-void applyCeiling(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING;
+/// Returns true if it had to act, so that this digital clipping is never taken for the amplifier.
+[[nodiscard]] bool applyCeiling(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING;
 
 } // namespace silverland

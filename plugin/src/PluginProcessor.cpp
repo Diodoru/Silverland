@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 using silverland::Parameter;
 
@@ -42,6 +43,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     return layout;
 }
 
+/// Brings the saved values back into range. A NaN would not reach the sound, but it would be shown
+/// to the host and written again at every save.
+void sanitise(juce::ValueTree& state) {
+    for (const auto& spec : silverland::parameterSpecs)
+        if (auto child = state.getChildWithProperty("id", spec.id); child.isValid())
+            child.setProperty("value", spec.sanitise(static_cast<float>(child["value"])), nullptr);
+}
+
+void copyLeftToOthers(juce::AudioBuffer<float>& buffer) {
+    for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
+        buffer.copyFrom(channel, 0, buffer, 0, 0, buffer.getNumSamples());
+}
+
 } // namespace
 
 PluginProcessor::PluginProcessor()
@@ -66,21 +80,26 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     updateGains();
     m_inputTrim.prepare(sampleRate);
     m_guard.prepare(sampleRate);
-    m_cabinet.prepare(sampleRate, m_maximumBlockSize);
+    m_cabinet.prepare(sampleRate, m_maximumBlockSize, isCabinetOn());
     m_output.prepare(sampleRate);
+    m_wasBypassed = false;
 }
 
 void PluginProcessor::reset() {
     updateGains();
     m_inputTrim.reset();
     m_guard.reset();
-    m_cabinet.reset();
+    m_cabinet.reset(isCabinetOn());
     m_output.reset();
 }
 
 float PluginProcessor::value(Parameter parameter) const noexcept {
     return spec(parameter).sanitise(
         m_values[static_cast<std::size_t>(parameter)]->load(std::memory_order_relaxed));
+}
+
+bool PluginProcessor::isCabinetOn() const noexcept {
+    return value(Parameter::cabinet) >= 0.5f;
 }
 
 void PluginProcessor::updateGains() noexcept {
@@ -95,6 +114,10 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (length == 0 || buffer.getNumChannels() == 0 || m_maximumBlockSize == 0)
         return;
 
+    // Nothing ran during the bypass: without this, the last notes played before it would come out.
+    if (std::exchange(m_wasBypassed, false))
+        reset();
+
     updateGains();
 
     // A host should never exceed the block size it announced. If one does, cut the block instead
@@ -105,8 +128,14 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
         processMono({left + start, static_cast<std::size_t>(count)});
     }
 
-    for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
-        buffer.copyFrom(channel, 0, buffer, 0, 0, length);
+    copyLeftToOthers(buffer);
+}
+
+void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    m_wasBypassed = true;
+    // The guitar comes in on the left only: the default version would leave the right side silent.
+    if (buffer.getNumChannels() > 0)
+        copyLeftToOthers(buffer);
 }
 
 void PluginProcessor::processMono(std::span<float> samples) noexcept {
@@ -121,9 +150,10 @@ void PluginProcessor::processMono(std::span<float> samples) noexcept {
     // The amplifier goes here in phase P1b, and is reset when the guard finds a fault.
     [[maybe_unused]] const bool faulty = m_guard.process(samples);
 
-    m_cabinet.process(samples, value(Parameter::cabinet) >= 0.5f, isNonRealtime());
+    m_cabinet.process(samples, isCabinetOn(), isNonRealtime());
     m_output.process(samples);
-    silverland::applyCeiling(samples);
+    if (silverland::applyCeiling(samples))
+        m_outputClipped.store(true, std::memory_order_relaxed);
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
@@ -155,7 +185,8 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     if (xml == nullptr || !xml->hasTagName(stateType))
         return;
 
-    const auto state = juce::ValueTree::fromXml(*xml);
+    auto state = juce::ValueTree::fromXml(*xml);
+    sanitise(state);
     m_parameters.replaceState(state);
 
     const auto path = state[cabinetFileProperty].toString();

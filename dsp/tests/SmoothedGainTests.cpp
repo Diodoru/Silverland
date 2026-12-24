@@ -29,9 +29,13 @@ std::vector<float> glide(std::size_t blockSize) {
 TEST_CASE("a gain glides to its target without a step") {
     const auto samples = glide(512);
 
+    // The glide starts from 1: the very first sample must not jump either.
+    float previous = 1.0f;
     float largestStep = 0.0f;
-    for (std::size_t i = 1; i < samples.size(); ++i)
-        largestStep = std::max(largestStep, std::abs(samples[i] - samples[i - 1]));
+    for (const float sample : samples) {
+        largestStep = std::max(largestStep, std::abs(sample - previous));
+        previous = sample;
+    }
 
     CHECK(largestStep < 0.002f);
     CHECK_THAT(samples.back(), WithinAbs(0.25, 1.0e-3));

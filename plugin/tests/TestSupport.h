@@ -20,8 +20,9 @@ inline std::vector<float> pluck(int length, float level = 0.3f) {
     std::vector<float> samples(static_cast<std::size_t>(length));
     for (int i = 0; i < length; ++i) {
         const double time = i / sampleRate;
-        samples[static_cast<std::size_t>(i)] = static_cast<float>(
-            level * std::exp(-3.0 * time) * (std::sin(690.0 * time) + std::sin(2070.0 * time)) / 2);
+        samples[static_cast<std::size_t>(i)] =
+            static_cast<float>(static_cast<double>(level) * std::exp(-3.0 * time) *
+                               (std::sin(690.0 * time) + std::sin(2070.0 * time)) / 2);
     }
     return samples;
 }
@@ -74,22 +75,26 @@ inline bool allFinite(const std::vector<float>& samples) {
     return std::ranges::all_of(samples, [](float sample) { return std::isfinite(sample); });
 }
 
-/// A temporary 32-bit float WAV file, removed with the object.
+/// A temporary WAV file, removed with the object. The samples go to the first channel.
 class WavFile {
 public:
-    explicit WavFile(const std::vector<float>& samples, double rate = sampleRate)
+    explicit WavFile(const std::vector<float>& samples, double rate = sampleRate, int channels = 1,
+                     int bits = 32)
         : m_file(juce::File::createTempFile(".wav")) {
-        juce::AudioBuffer<float> buffer(1, static_cast<int>(samples.size()));
+        using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
+
+        juce::AudioBuffer<float> buffer(channels, static_cast<int>(samples.size()));
+        buffer.clear();
         buffer.copyFrom(0, 0, samples.data(), buffer.getNumSamples());
 
         std::unique_ptr<juce::OutputStream> stream = m_file.createOutputStream();
         const auto writer = juce::WavAudioFormat().createWriterFor(
-            stream,
-            juce::AudioFormatWriterOptions()
-                .withSampleRate(rate)
-                .withNumChannels(1)
-                .withBitsPerSample(32)
-                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            stream, juce::AudioFormatWriterOptions()
+                        .withSampleRate(rate)
+                        .withNumChannels(channels)
+                        .withBitsPerSample(bits)
+                        .withSampleFormat(bits == 32 ? SampleFormat::floatingPoint
+                                                     : SampleFormat::integral));
         writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples());
     }
     ~WavFile() { m_file.deleteFile(); }
@@ -103,16 +108,23 @@ private:
     juce::File m_file;
 };
 
-/// A response that only changes the level: through it, the chain is transparent.
+/// A response that changes nothing: through it, the chain is transparent.
 inline std::vector<float> impulse(int delay = 0) {
     std::vector<float> samples(static_cast<std::size_t>(delay) + 64, 0.0f);
     samples[static_cast<std::size_t>(delay)] = 1.0f;
     return samples;
 }
 
-/// The gain given to a one-sample response at `rate` by the level matching of the core.
-inline float impulseGain(double rate = sampleRate) {
-    return static_cast<float>(std::sqrt(10000.0 / rate));
+/// A long, dull response: whatever stays inside the convolution comes out loud and late.
+inline std::vector<float> longDecay() {
+    std::vector<float> samples(9600);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = static_cast<float>(std::exp(-static_cast<double>(i) / 1000.0));
+    return samples;
+}
+
+inline std::vector<float> silence(int length) {
+    return std::vector<float>(static_cast<std::size_t>(length), 0.0f);
 }
 
 } // namespace test

@@ -99,7 +99,8 @@ void PluginEditor::chooseCabinet() {
 
 void PluginEditor::timerCallback() {
     const float peak = m_processor.takeInputPeak();
-    m_hasClipped = m_hasClipped || peak >= clippingLevel;
+    m_inputClipped = m_inputClipped || peak >= clippingLevel;
+    m_outputClipped = m_processor.takeOutputClipped() || m_outputClipped;
 
     const float level = std::clamp(
         1.0f - juce::Decibels::gainToDecibels(peak, meterFloor) / meterFloor, 0.0f, 1.0f);
@@ -111,7 +112,8 @@ void PluginEditor::timerCallback() {
 
 void PluginEditor::mouseDown(const juce::MouseEvent& event) {
     if (m_meterArea.contains(event.getPosition())) {
-        m_hasClipped = false;
+        m_inputClipped = false;
+        m_outputClipped = false;
         repaint(m_meterArea);
     }
 }
@@ -123,25 +125,31 @@ void PluginEditor::paint(juce::Graphics& graphics) {
     graphics.drawText("Silverland", 20, 12, 200, 24, juce::Justification::centredLeft);
 
     auto meter = m_meterArea.toFloat();
-    const auto light = meter.removeFromRight(70.0f);
-    meter.removeFromRight(8.0f);
+    const auto outputLight = meter.removeFromRight(56.0f);
+    meter.removeFromRight(6.0f);
+    const auto inputLight = meter.removeFromRight(56.0f);
+    meter.removeFromRight(6.0f);
 
     graphics.setColour(panel);
     graphics.fillRoundedRectangle(meter, 3.0f);
     graphics.setColour(accent);
     graphics.fillRoundedRectangle(meter.withWidth(meter.getWidth() * m_inputLevel), 3.0f);
 
-    graphics.setColour(m_hasClipped ? warning : panel);
-    graphics.fillRoundedRectangle(light, 3.0f);
-    graphics.setColour(m_hasClipped ? juce::Colours::white : silver.withAlpha(0.5f));
     graphics.setFont(juce::FontOptions(12.0f));
-    graphics.drawText("CLIP", light, juce::Justification::centred);
+    const auto drawLight = [&](juce::Rectangle<float> area, const char* text, bool isLit) {
+        graphics.setColour(isLit ? warning : panel);
+        graphics.fillRoundedRectangle(area, 3.0f);
+        graphics.setColour(isLit ? juce::Colours::white : silver.withAlpha(0.5f));
+        graphics.drawText(text, area, juce::Justification::centred);
+    };
+    drawLight(inputLight, "CLIP IN", m_inputClipped);
+    drawLight(outputLight, "CLIP OUT", m_outputClipped);
 }
 
 void PluginEditor::resized() {
     auto area = getLocalBounds().reduced(20, 12);
     auto header = area.removeFromTop(24);
-    header.removeFromLeft(220);
+    header.removeFromLeft(130);
     m_meterArea = header.reduced(0, 4);
 
     area.removeFromTop(12);

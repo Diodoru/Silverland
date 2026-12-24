@@ -27,27 +27,41 @@ double decibelsAt(const ImpulseResponse& response, double frequency) {
 } // namespace
 
 TEST_CASE("the fallback cabinet has the outline of a guitar speaker") {
-    const auto cabinet = makeFallbackCabinet(GENERATE(44100.0, 48000.0, 96000.0));
+    const auto cabinet = makeFallbackCabinet();
 
     CHECK(decibelsAt(cabinet, 30.0) < decibelsAt(cabinet, 200.0) - 10.0);
     CHECK(decibelsAt(cabinet, 2500.0) > decibelsAt(cabinet, 450.0));
     CHECK(decibelsAt(cabinet, 10000.0) < decibelsAt(cabinet, 1000.0) - 15.0);
 }
 
-TEST_CASE("the level of a cabinet does not depend on its sample rate") {
-    const auto reference = makeFallbackCabinet(48000.0);
-    const auto other = makeFallbackCabinet(GENERATE(44100.0, 96000.0));
-    CHECK_THAT(decibelsAt(other, 1000.0), WithinAbs(decibelsAt(reference, 1000.0), 0.3));
+// The interpolation should start just before the first sample. That part is cut rather than
+// delaying the sound, which costs up to 0.12 dB at 10 kHz, where a guitar speaker is almost silent.
+TEST_CASE("resampling a cabinet keeps its sound") {
+    const auto original = resampled(makeFallbackCabinet(), GENERATE(44100.0, 48000.0, 96000.0));
+    const auto other = resampled(original, GENERATE(44100.0, 48000.0, 96000.0));
+
+    for (const double frequency : {80.0, 200.0, 1000.0, 3000.0, 5000.0, 8000.0, 10000.0}) {
+        CAPTURE(original.sampleRate, other.sampleRate, frequency);
+        CHECK_THAT(decibelsAt(other, frequency), WithinAbs(decibelsAt(original, frequency), 0.2));
+    }
 }
 
-TEST_CASE("the level of a file does not matter") {
-    auto quiet = makeFallbackCabinet(48000.0);
-    const auto reference = quiet;
-    for (float& sample : quiet.samples)
-        sample *= 0.01f;
+TEST_CASE("resampling to the same rate changes nothing") {
+    const auto cabinet = makeFallbackCabinet();
+    CHECK(resampled(cabinet, cabinet.sampleRate).samples == cabinet.samples);
+}
 
-    REQUIRE(conditionImpulseResponse(quiet) == ImpulseResponseError::none);
-    CHECK_THAT(decibelsAt(quiet, 1000.0), WithinAbs(decibelsAt(reference, 1000.0), 0.01));
+TEST_CASE("cabinets are brought to an average gain of 0 dB, whatever the level of the file") {
+    auto response = makeFallbackCabinet();
+    for (float& sample : response.samples)
+        sample *= 0.01f;
+    REQUIRE(conditionImpulseResponse(response) == ImpulseResponseError::none);
+
+    double sum = 0.0;
+    int count = 0;
+    for (double frequency = 80.0; frequency <= 5000.0; frequency *= 1.05, ++count)
+        sum += std::pow(10.0, decibelsAt(response, frequency) / 10);
+    CHECK_THAT(10 * std::log10(sum / count), WithinAbs(0.0, 0.1));
 }
 
 TEST_CASE("a long response is cut and faded out") {

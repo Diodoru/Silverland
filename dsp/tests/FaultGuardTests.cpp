@@ -48,8 +48,13 @@ TEST_CASE("the guard silences a fault, then recovers within 100 ms") {
     CHECK_FALSE(guard.process(samples));
 }
 
-TEST_CASE("the ceiling holds for any input") {
-    std::vector<float> samples{0.25f, 1.5f, -20.0f, infinity, -infinity, notANumber};
-    applyCeiling(samples);
-    CHECK(samples == std::vector<float>{0.25f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f});
+TEST_CASE("the ceiling holds for any input, and says when it acts") {
+    std::vector<float> loud{0.25f, 1.5f, -20.0f, infinity, -infinity, notANumber};
+    CHECK(applyCeiling(loud));
+    CHECK(loud == std::vector<float>{0.25f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f});
+
+    std::vector<float> fine{0.0f, 1.0f, -1.0f, 0.5f};
+    const auto original = fine;
+    CHECK_FALSE(applyCeiling(fine));
+    CHECK(fine == original);
 }

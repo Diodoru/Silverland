@@ -1,13 +1,15 @@
 #pragma once
 
 #include "silverland/dsp/ImpulseResponse.h"
+#include "silverland/dsp/SmoothedGain.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 
 #include <span>
+#include <vector>
 
-/// The loudspeaker: one impulse response, replaced while playing without a click.
+/// The loudspeaker: one impulse response, replaced or switched off while playing without a click.
 ///
 /// Files are read on the calling thread, never on the audio thread. The result waits in a mailbox
 /// that the audio thread empties without ever blocking, because juce::dsp::Convolution wants its
@@ -22,7 +24,8 @@ public:
     juce::Result load(const juce::File& file);
 
     /// For a saved project: a missing file falls back to the built-in cabinet, but stays
-    /// remembered, so that saving the project again does not lose it.
+    /// remembered, so that saving the project again does not lose it. Does nothing if the file is
+    /// already in use and unchanged: hosts restore the state on every undo.
     void restore(const juce::File& file);
 
     void useFallback();
@@ -35,37 +38,46 @@ public:
 
     // While the audio thread is stopped.
 
-    void prepare(double sampleRate, int maximumBlockSize);
+    void prepare(double sampleRate, int maximumBlockSize, bool enabled);
 
     // Audio thread.
 
-    void reset() noexcept;
+    /// Forgets the past signal, for a stream that starts again.
+    void reset(bool enabled) noexcept;
 
     /// `offline` lets a render wait for a new response instead of starting with the old one.
     void process(std::span<float> samples, bool enabled, bool offline) noexcept;
 
 private:
+    struct Selection {
+        juce::File file;
+        juce::Time modified;
+        juce::String description;
+        silverland::ImpulseResponse response;
+    };
+
     struct Mailbox {
         juce::AudioBuffer<float> samples;
-        double sampleRate = 0.0;
         bool isFull = false;
     };
 
     static juce::Result read(const juce::File& file, silverland::ImpulseResponse& response);
 
-    void post(const silverland::ImpulseResponse& response, const juce::File& file,
-              const juce::String& description);
-    void collect();
+    void select(Selection selection);
+    void deliver(); // with m_selectionLock held
+    void collect(); // with m_mailboxLock held
+
+    juce::CriticalSection m_selectionLock; // never taken by the audio thread
+    Selection m_selection;
+    double m_deliveredRate = 48000.0;
 
     juce::SpinLock m_mailboxLock;
     Mailbox m_mailbox;
 
-    juce::CriticalSection m_infoLock; // never taken by the audio thread
-    juce::File m_file;
-    juce::String m_description;
-
     juce::dsp::ProcessSpec m_spec{48000.0, 512, 1};
     juce::dsp::Convolution m_convolution;
+    silverland::SmoothedGain m_wet;
+    std::vector<float> m_dry;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CabinetSlot)
 };

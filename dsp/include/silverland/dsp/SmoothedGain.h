@@ -16,6 +16,7 @@ public:
     void reset() noexcept SILVERLAND_NONBLOCKING;
 
     void setTarget(float gain) noexcept SILVERLAND_NONBLOCKING;
+    [[nodiscard]] float next() noexcept SILVERLAND_NONBLOCKING;
     void process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING;
 
 private:

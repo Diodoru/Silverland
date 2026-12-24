@@ -6,8 +6,8 @@
 
 #include <memory>
 
-/// A plain panel: knobs, an impulse response button and an input level bar. The real front panel
-/// waits for the sound to be approved.
+/// A plain panel: knobs, an impulse response button, an input level bar and two clipping lights.
+/// The real front panel waits for the sound to be approved.
 class PluginEditor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit PluginEditor(PluginProcessor& processor);
@@ -42,7 +42,8 @@ private:
 
     juce::Rectangle<int> m_meterArea;
     float m_inputLevel = 0.0f;
-    bool m_hasClipped = false;
+    bool m_inputClipped = false;
+    bool m_outputClipped = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditor)
 };

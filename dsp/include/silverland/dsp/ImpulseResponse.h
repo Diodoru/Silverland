@@ -15,13 +15,19 @@ enum class ImpulseResponseError { none, badSampleRate, empty, notFinite, silent 
 /// Longer responses are cut: past this, it is the room and no longer the cabinet.
 inline constexpr double maximumImpulseResponseSeconds = 0.5;
 
+// None of these functions is for the audio thread.
+
 /// Checks a response read from a file and makes it usable: cut to the maximum length, then brought
-/// to a common level so that switching cabinets does not change the loudness much.
-/// Not for the audio thread. The response is left untouched when an error is returned.
+/// to an average gain of 0 dB from 80 Hz to 5 kHz, on a logarithmic frequency scale. That is close
+/// to equal loudness on a guitar, not equal to it (docs/adr/0004-calibration-et-tests.md).
+/// The response is left untouched when an error is returned.
 [[nodiscard]] ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response);
+
+/// The same loudspeaker at another sample rate: same gain at every frequency both rates can carry.
+[[nodiscard]] ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate);
 
 /// A plain guitar cabinet curve made of a few filters, so that the plugin is playable without any
 /// file. It is a placeholder: the amp must not be judged through it.
-[[nodiscard]] ImpulseResponse makeFallbackCabinet(double sampleRate);
+[[nodiscard]] ImpulseResponse makeFallbackCabinet();
 
 } // namespace silverland

@@ -45,9 +45,16 @@ bool FaultGuard::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKI
     return faulty;
 }
 
-void applyCeiling(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING {
-    for (float& sample : samples)
-        sample = std::isfinite(sample) ? std::clamp(sample, -ceiling, ceiling) : 0.0f;
+bool applyCeiling(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING {
+    bool hasActed = false;
+    for (float& sample : samples) {
+        // Written so that a NaN, for which every comparison is false, is caught as well.
+        if (!(std::abs(sample) <= ceiling)) {
+            hasActed = true;
+            sample = std::isfinite(sample) ? std::copysign(ceiling, sample) : 0.0f;
+        }
+    }
+    return hasActed;
 }
 
 } // namespace silverland

@@ -20,7 +20,9 @@ public:
     void releaseResources() override {}
     void reset() override;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
+    void processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
     using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
 
     bool isBusesLayoutSupported(const BusesLayout& layout) const override;
 
@@ -52,8 +54,12 @@ public:
     /// the audio interface.
     float takeInputPeak() noexcept { return m_inputPeak.exchange(0.0f); }
 
+    /// True if the output has hit the ceiling since the last call.
+    bool takeOutputClipped() noexcept { return m_outputClipped.exchange(false); }
+
 private:
     float value(silverland::Parameter parameter) const noexcept;
+    bool isCabinetOn() const noexcept;
     void updateGains() noexcept;
     void processMono(std::span<float> samples) noexcept;
 
@@ -66,7 +72,9 @@ private:
     silverland::SmoothedGain m_output;
 
     int m_maximumBlockSize = 0;
+    bool m_wasBypassed = false;
     std::atomic<float> m_inputPeak{0.0f};
+    std::atomic<bool> m_outputClipped{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };
