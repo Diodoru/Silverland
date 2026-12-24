@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Same version as Visual Studio Build Tools 17.14: another one formats differently.
+      - run: pipx install clang-format==19.1.5
+      - run: git ls-files '*.h' '*.cpp' | xargs clang-format --dry-run --Werror
+
+  windows:
+    name: Windows (${{ matrix.name }})
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests and pluginval
+            arguments: -SkipFormat
+          - name: AddressSanitizer
+            arguments: -SkipFormat -Asan
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - shell: pwsh
+        run: ./tools/check.ps1 ${{ matrix.arguments }}
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'tests and pluginval'
+        with:
+          name: Silverland-vst3
+          path: build/windows/plugin/Silverland_artefacts/Release/VST3
+          if-no-files-found: error
+
+  # What Windows cannot check: undefined behaviour, and allocations, locks or system calls on the
+  # audio thread.
+  linux-core:
+    name: DSP core (${{ matrix.sanitizer }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [undefined, realtime]
+    env:
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cmake --preset linux-core -DSILVERLAND_SANITIZER=${{ matrix.sanitizer }}
+      - run: cmake --build build/linux-core
+      - run: ctest --test-dir build/linux-core --output-on-failure --no-tests=error
+
+  # Data races between the audio thread and the rest of the plugin.
+  linux-plugin:
+    name: Plugin (thread)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the JUCE dependencies
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev
+          libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev xvfb
+      - run: cmake --preset linux-plugin -DSILVERLAND_SANITIZER=thread
+      - run: cmake --build build/linux-plugin --target silverland_plugin_tests
+      - run: >
+          xvfb-run -a ctest --test-dir build/linux-plugin -R '^plugin: '
+          --output-on-failure --no-tests=error
