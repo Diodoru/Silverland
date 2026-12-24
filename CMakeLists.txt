@@ -20,6 +20,7 @@ include(cmake/Dependencies.cmake)
 enable_testing()
 
 add_subdirectory(dsp)
+add_subdirectory(lab)
 
 if(SILVERLAND_BUILD_PLUGIN)
     add_subdirectory(plugin)
