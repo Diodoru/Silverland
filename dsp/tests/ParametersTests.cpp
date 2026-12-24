@@ -38,13 +38,15 @@ TEST_CASE("the parameter table is consistent") {
 }
 
 TEST_CASE("the presets stay within the front panel") {
-    for (const auto& preset : presets)
+    for (const auto& preset : presets) {
+        CHECK(spec(Parameter::output).sanitise(preset.output) == preset.output);
         for (std::size_t i = 0; i < preset.values.size(); ++i) {
             CAPTURE(preset.name, i);
             const auto& parameter = parameterSpecs[Preset::firstParameter + i];
             CHECK(parameter.sanitise(preset.values[i]) == preset.values[i]);
             CHECK((!parameter.isSwitch || preset.values[i] == 0.0f || preset.values[i] == 1.0f));
         }
+    }
 }
 
 TEST_CASE("a parameter never leaves its range") {

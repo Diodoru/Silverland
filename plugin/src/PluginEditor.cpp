@@ -61,7 +61,7 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     add(m_boosts[2], Parameter::deep, "Graves plus profonds.");
     add(m_dirt[0], Parameter::dirtyPreamp, "Crunch du préampli, même avec le Master bas.");
     add(m_dirt[1], Parameter::dirtyPower,
-        "Puissance sans contre-réaction : sature plus tôt, plus sauvage.");
+        "Les lampes de puissance saturent plus tôt. À essayer avec le Master au-dessus de 5.");
 
     add(m_inputTrim, Parameter::inputTrim,
         "Niveau de la guitare avant l'ampli. À 0 dB si la Scarlett est au gain minimal.");

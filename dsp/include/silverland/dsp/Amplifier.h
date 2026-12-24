@@ -13,12 +13,12 @@ namespace silverland {
 
 /// The front panel. Knobs go from 0 to 10, as printed on it.
 struct AmplifierControls {
-    float volume = 5.0f;
+    float volume = 6.0f;
     float treble = 5.0f;
     float middle = 5.0f;
     float bass = 5.0f;
     float presence = 3.0f;
-    float master = 6.0f;
+    float master = 8.0f;
     bool bright = false;
     bool midBoost = false;
     bool deep = false;

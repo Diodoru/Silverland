@@ -191,10 +191,10 @@ ImpulseResponse makeBuiltInCabinet() {
         peak(1150.0, 4.0, -2.0),
         peak(1600.0, 3.0, 2.0),
         peak(2050.0, 5.0, -2.0),
-        peak(2650.0, 2.0, 3.5),
+        peak(2650.0, 2.0, 5.0),
         peak(3300.0, 5.0, -2.5),
-        peak(3900.0, 4.0, 3.0),
-        peak(4700.0, 6.0, -5.0),
+        peak(3900.0, 4.0, 4.0),
+        peak(4700.0, 6.0, -3.5),
         // Then it goes silent, steeply.
         Biquad::lowPass(sampleRate, 5000.0, 1.1),
         Biquad::lowPass(sampleRate, 5600.0, 0.6),

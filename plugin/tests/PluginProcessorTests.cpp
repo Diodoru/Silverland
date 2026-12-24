@@ -132,9 +132,9 @@ TEST_CASE("every control of the front panel reaches the sound") {
     }
 }
 
-TEST_CASE("a preset sets the front panel and nothing else") {
+TEST_CASE("a preset sets the front panel and the output, not the trim") {
     Fixture fixture;
-    set(fixture.plugin, Parameter::output, -7.0f);
+    set(fixture.plugin, Parameter::inputTrim, -7.0f);
     const auto& preset = GENERATE(from_range(silverland::presets));
     CAPTURE(preset.name);
     fixture.plugin.apply(preset);
@@ -146,7 +146,8 @@ TEST_CASE("a preset sets the front panel and nothing else") {
     };
     for (std::size_t i = 0; i < preset.values.size(); ++i)
         CHECK(std::abs(value(silverland::Preset::firstParameter + i) - preset.values[i]) < 1.0e-4f);
-    CHECK(std::abs(value(static_cast<std::size_t>(Parameter::output)) + 7.0f) < 1.0e-4f);
+    CHECK(std::abs(value(static_cast<std::size_t>(Parameter::output)) - preset.output) < 1.0e-4f);
+    CHECK(std::abs(value(static_cast<std::size_t>(Parameter::inputTrim)) + 7.0f) < 1.0e-4f);
 }
 
 // The filter is ours because the feedback loop lives in the core. JUCE's is an independent opinion

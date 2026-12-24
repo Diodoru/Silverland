@@ -37,9 +37,11 @@ double track(double share, double ohms) noexcept SILVERLAND_NONBLOCKING {
 
 } // namespace
 
+// The third tube shares its 820 ohm and 25 uF with the one that brings the reverb back, and that
+// rests at the same current: alone, it sees twice the resistance and half the capacitance.
 Amplifier::Amplifier()
     : m_curve(tube12AX7, plateSupply, plateOhms), m_first(m_curve, 1500.0, cathodeFarads),
-      m_second(m_curve, 1500.0, cathodeFarads), m_third(m_curve, 820.0, cathodeFarads) {
+      m_second(m_curve, 1500.0, cathodeFarads), m_third(m_curve, 1640.0, cathodeFarads / 2) {
     setControls({});
     prepare(m_sampleRate);
 }
@@ -161,7 +163,8 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
     }
     {
         // The two channel resistors of the AB763, the master, and the input of the inverter, whose
-        // small capacitor keeps the lows firm. The switch adds a larger one next to it.
+        // small capacitor keeps the lows firm: 500 pF, as in the heads of the series. The switch
+        // adds a larger one next to it.
         using Master = decltype(m_masterNetwork);
         enum : Master::Node { plate, mixed, wiper, deepEnd, grid };
         const double master = audioTaper(position.master, 0.2);
@@ -171,15 +174,17 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         m_masterNetwork.resistor(mixed, Master::ground, 220.0e3);
         m_masterNetwork.resistor(mixed, wiper, track(1 - master, 1.0e6));
         m_masterNetwork.resistor(wiper, Master::ground, track(master, 1.0e6));
-        m_masterNetwork.capacitor(wiper, grid, 1.0e-9);
+        m_masterNetwork.capacitor(wiper, grid, 500.0e-12);
         m_masterNetwork.capacitor(wiper, deepEnd, 10.0e-9);
-        m_masterNetwork.resistor(deepEnd, grid, switched(100.0e6, 1.0, position.deep));
+        // As in a real amplifier, 10 megohms across the open switch empty its capacitor. Any more,
+        // and the charge left by a loud note comes out as a thump when the switch closes.
+        m_masterNetwork.resistor(deepEnd, grid, switched(10.0e6, 1.0, position.deep));
         // The grid resistor returns to the tail, which follows the signal: it looks larger.
         m_masterNetwork.resistor(grid, Master::ground, 1.8e6);
         m_masterNetwork.capacitor(grid, Master::ground, 40.0e-12);
         m_masterNetwork.finish(grid);
     }
-    m_power.configure(switched(820.0, 1.0e6, position.dirtyPower),
+    m_power.configure(switched(820.0, 4700.0, position.dirtyPower),
                       switched(3000.0, 10.0, position.presence));
 }
 

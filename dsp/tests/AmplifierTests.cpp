@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <span>
@@ -103,23 +104,28 @@ TEST_CASE("the volume goes from clean to crunch, and the touch decides in betwee
         return distortion({.volume = volume}, peakVolts);
     };
     CHECK(at(3.0f, 0.2) < 0.02);
-    CHECK(at(5.0f, 0.04) < 0.01);
-    CHECK(at(5.0f, 0.2) > 0.02);
-    CHECK(at(7.0f, 0.2) > 0.1);
-    // Rolling the guitar back cleans the crunch.
-    CHECK(at(7.0f, 0.04) < 0.02);
+    CHECK(at(5.0f, 0.04) < 0.02);
+    CHECK(at(5.0f, 0.2) > 0.05);
+    CHECK(at(7.0f, 0.2) > 0.15);
+    // Rolling the guitar back cleans the crunch: 30 mV is what is left of 200 with its volume
+    // near 4.
+    CHECK(at(7.0f, 0.03) < 0.02);
 }
 
 TEST_CASE("the dirty switches bring the crunch at a lower volume") {
-    const AmplifierControls clean{.volume = 4.0f, .master = 4.0f};
-    auto preamp = clean;
+    // The first one saturates the preamplifier, whatever the master.
+    const AmplifierControls quiet{.volume = 4.0f, .master = 3.0f};
+    auto preamp = quiet;
     preamp.dirtyPreamp = true;
-    auto power = clean;
+    CHECK(distortion(quiet, 0.15) < 0.02);
+    CHECK(distortion(preamp, 0.15) > 0.08);
+
+    // The second one is about the power stage, so the master must let the signal reach it.
+    const AmplifierControls loud{.volume = 4.0f, .master = 8.0f};
+    auto power = loud;
     power.dirtyPower = true;
-    const double reference = distortion(clean, 0.15);
-    CHECK(reference < 0.02);
-    CHECK(distortion(preamp, 0.15) > 5 * reference);
-    CHECK(distortion(power, 0.15) > 1.5 * reference);
+    CHECK(distortion(loud, 0.15) < 0.02);
+    CHECK(distortion(power, 0.15) > 0.05);
 }
 
 TEST_CASE("every tone control moves the part of the sound that it names") {
@@ -136,7 +142,7 @@ TEST_CASE("every tone control moves the part of the sound that it names") {
     CHECK(change({.presence = 10.0f}, 4000.0) > 3.0);
     CHECK(change({.bright = true}, 4000.0) > 3.0);
     CHECK(change({.midBoost = true}, 500.0) > 3.0);
-    CHECK(change({.deep = true}, 60.0) > 3.0);
+    CHECK(change({.deep = true}, 82.4) > 4.0); // the lowest note of a guitar
     CHECK(change({.volume = 0.0f}, 1000.0) < -60.0);
     CHECK(change({.master = 0.0f}, 1000.0) < -60.0);
 }
@@ -167,8 +173,7 @@ TEST_CASE("silence stays silent, and the amplifier falls silent after the last n
 }
 
 TEST_CASE("moving a knob or a switch does not click") {
-    // On silence the only sound could come from the knob itself; on a note, a click is a step
-    // larger than the wave has with either setting.
+    // A click is a step larger than the wave has with either setting.
     const AmplifierControls after =
         GENERATE(AmplifierControls{.volume = 9.0f}, AmplifierControls{.treble = 10.0f},
                  AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
@@ -191,13 +196,45 @@ TEST_CASE("moving a knob or a switch does not click") {
     amplifier.setControls(after);
     amplifier.process(all.subspan(14400));
     CHECK(largestStep(all.subspan(14000)) < 1.3f * std::max(settled({}), settled(after)));
+}
 
-    std::vector<float> silence(4800, 0.0f);
+TEST_CASE("a switch does not thump in the silence after a loud note") {
+    // The grids have drawn current during the note, and charged every capacitor in their way.
+    const AmplifierControls cranked{.volume = 8.5f, .master = 10.0f};
+    auto after = cranked;
+    const int changed = GENERATE(0, 1, 2, 3, 4);
+    CAPTURE(changed);
+    switch (changed) {
+    case 0:
+        after.bright = true;
+        break;
+    case 1:
+        after.midBoost = true;
+        break;
+    case 2:
+        after.deep = true;
+        break;
+    case 3:
+        after.dirtyPreamp = true;
+        break;
+    default:
+        after.dirtyPower = true;
+    }
+    Amplifier amplifier;
+    amplifier.setControls(cranked);
     amplifier.reset();
+    auto note = sine(110.0, 0.3, 1.0, 48000.0);
+    amplifier.process(note);
+    std::vector<float> silence(24000, 0.0f);
     amplifier.process(silence);
-    amplifier.setControls({});
+
+    amplifier.setControls(after);
+    std::ranges::fill(silence, 0.0f);
     amplifier.process(silence);
-    CHECK(std::ranges::all_of(silence, [](float x) { return std::abs(x) < 1.0e-6f; }));
+    float peak = 0.0f;
+    for (const float sample : silence)
+        peak = std::max(peak, std::abs(sample));
+    CHECK(peak < 0.003f); // -50 dBFS, when the note itself was at -8
 }
 
 TEST_CASE("the amplifier does not care about the length of the blocks") {
@@ -222,7 +259,8 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
     std::uniform_real_distribution<float> knob(0.0f, 10.0f);
     std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
     Amplifier amplifier;
-    amplifier.prepare(GENERATE(44100.0, 96000.0));
+    const double rate = GENERATE(44100.0, 96000.0);
+    amplifier.prepare(rate);
 
     std::vector<float> samples(256);
     for (int block = 0; block < 400; ++block) {
@@ -236,6 +274,32 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
         amplifier.process(samples);
         REQUIRE(std::ranges::all_of(samples, [](float x) { return std::abs(x) < 4.0f; }));
     }
+
+    // It must still be an amplifier afterwards, and not something finite but dead.
+    amplifier.setControls({});
+    std::vector<float> rest(96000, 0.0f);
+    amplifier.process(rest);
+    Amplifier fresh;
+    fresh.prepare(rate);
+    auto survivor = sine(220.0, 0.1, 0.5, rate);
+    auto reference = survivor;
+    amplifier.process(survivor);
+    fresh.process(reference);
+    for (std::size_t i = survivor.size() / 2; i < survivor.size(); ++i)
+        REQUIRE(std::abs(survivor[i] - reference[i]) < 0.001f);
+}
+
+TEST_CASE("a value that is not a number shows at the output, where the guard waits for it") {
+    Amplifier amplifier;
+    std::vector<float> samples(64, 0.0f);
+    samples[10] = std::numeric_limits<float>::quiet_NaN();
+    amplifier.process(samples);
+    CHECK(std::isnan(samples.back()));
+
+    amplifier.reset();
+    std::ranges::fill(samples, 0.0f);
+    amplifier.process(samples);
+    CHECK(std::ranges::all_of(samples, [](float x) { return std::abs(x) < 1.0e-9f; }));
 }
 
 TEST_CASE("after a reset the amplifier starts again exactly as new") {

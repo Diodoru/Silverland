@@ -200,13 +200,15 @@ void PluginProcessor::useBuiltInCabinet() {
 }
 
 void PluginProcessor::apply(const silverland::Preset& preset) {
-    for (std::size_t i = 0; i < preset.values.size(); ++i) {
-        auto* parameter = m_parameters.getParameter(
-            silverland::parameterSpecs[silverland::Preset::firstParameter + i].id);
+    const auto set = [this](std::size_t index, float value) {
+        auto* parameter = m_parameters.getParameter(silverland::parameterSpecs[index].id);
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(preset.values[i]));
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
         parameter->endChangeGesture();
-    }
+    };
+    set(static_cast<std::size_t>(Parameter::output), preset.output);
+    for (std::size_t i = 0; i < preset.values.size(); ++i)
+        set(silverland::Preset::firstParameter + i, preset.values[i]);
 }
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
