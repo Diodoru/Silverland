@@ -54,7 +54,7 @@ constexpr double presenceFarads = 1.5e-6;
 /// Far above what the output transformer can deliver.
 constexpr double speakerLimit = 400.0;
 
-/// Volts. The step that follows such an error is accurate to better than a nanovolt.
+/// Volts, 140 dB below full scale.
 constexpr double tolerance = 1.0e-5;
 
 /// The voltage on the grid of an output tube, from rest, and its slope with that of the inverter.
@@ -185,8 +185,9 @@ PowerStage::Attempt PowerStage::attempt(double input,
     const double current = halfTurnsRatio * (risingDrive.value * risingKnee.value -
                                              fallingDrive.value * fallingKnee.value);
 
-    // Every term is negative: a higher loudspeaker voltage always means less current. The error
-    // below therefore has exactly one zero.
+    // A higher loudspeaker voltage means less current, so the error below decreases and has exactly
+    // one zero. The curves of the inverter go back a little past 7 V, where the table of its tube
+    // ends, but that weighs less than a fifth of the last term of the error.
     const double currentSlope =
         halfTurnsRatio *
         (-feedbackShare *
@@ -231,7 +232,8 @@ double PowerStage::amplify(double input) noexcept SILVERLAND_NONBLOCKING {
     m_feedbackVolts = m_feedbackMemory + m_feedback.direct() * volts;
     m_feedback.advance(volts);
     m_feedbackMemory = m_feedback.memory();
-    return volts;
+    // An error that is not a number leaves the voltage as it was: it must still reach the guard.
+    return std::isnan(result.error) ? result.error : volts;
 }
 
 } // namespace silverland

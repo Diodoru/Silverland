@@ -13,15 +13,24 @@ using Catch::Matchers::WithinRel;
 
 // Typical operating points printed in the manufacturers' datasheets. Tubes themselves vary by 20 %.
 TEST_CASE("the triodes match their datasheets") {
-    // RCA 12AX7: 250 V, -2 V, 1.2 mA; 100 V, -1 V, 0.5 mA.
-    CHECK_THAT(triodeCurrent(tube12AX7, -2.0, 250.0), WithinRel(1.2e-3, 0.2));
-    CHECK_THAT(triodeCurrent(tube12AX7, -1.0, 100.0), WithinRel(0.5e-3, 0.2));
-    const double slope =
-        (triodeCurrent(tube12AX7, -1.9, 250.0) - triodeCurrent(tube12AX7, -2.1, 250.0)) / 0.2;
-    CHECK_THAT(slope, WithinRel(1.6e-3, 0.2));
-
-    // GE 12AT7: 250 V and 200 ohms of cathode resistor, 10 mA, hence -2 V.
-    CHECK_THAT(triodeCurrent(tube12AT7, -2.0, 250.0), WithinRel(10.0e-3, 0.2));
+    struct Point {
+        TriodeLaw law;
+        double grid, plate;                // volts
+        double current, slope, resistance; // amperes, amperes per volt, ohms
+    };
+    // RCA 12AX7 and GE 12AT7. The grid of the 12AT7 comes from its cathode resistor.
+    for (const Point& point : {Point{tube12AX7, -2.0, 250.0, 1.2e-3, 1.6e-3, 62.5e3},
+                               Point{tube12AX7, -1.0, 100.0, 0.5e-3, 1.25e-3, 80.0e3},
+                               Point{tube12AT7, -2.0, 250.0, 10.0e-3, 5.5e-3, 10.9e3},
+                               Point{tube12AT7, -1.0, 100.0, 3.7e-3, 4.0e-3, 15.0e3}}) {
+        const auto current = [&](double grid, double plate) {
+            return triodeCurrent(point.law, point.grid + grid, point.plate + plate);
+        };
+        CAPTURE(point.law.mu, point.plate);
+        CHECK_THAT(current(0.0, 0.0), WithinRel(point.current, 0.2));
+        CHECK_THAT((current(0.05, 0.0) - current(-0.05, 0.0)) / 0.1, WithinRel(point.slope, 0.2));
+        CHECK_THAT(2 / (current(0.0, 1.0) - current(0.0, -1.0)), WithinRel(point.resistance, 0.2));
+    }
 }
 
 TEST_CASE("the output tube matches its datasheet") {
@@ -76,10 +85,10 @@ TEST_CASE("a table reads like the curve it was made from") {
     }
 }
 
-TEST_CASE("beyond its ends a table stays flat, and a value that is not a number is harmless") {
+TEST_CASE("beyond its ends a table stays flat, and a value that is not a number is not hidden") {
     const CurveTable table(-1.0, 1.0, [](double x) { return x; });
     CHECK(table.at(1.0e30).value == 1.0);
     CHECK(table.at(1.0e30).slope == 0.0);
     CHECK(table.at(-1.0e30).value == -1.0);
-    CHECK(table.at(std::numeric_limits<double>::quiet_NaN()).value == -1.0);
+    CHECK(std::isnan(table.at(std::numeric_limits<double>::quiet_NaN()).value));
 }

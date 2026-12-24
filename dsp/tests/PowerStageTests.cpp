@@ -2,6 +2,7 @@
 #include "silverland/dsp/TriodeStage.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -136,6 +137,7 @@ TEST_CASE("the output tubes shift their bias when pushed hard, and recover") {
 TEST_CASE("the solver always arrives, however violent the signal") {
     PowerStage stage;
     stage.prepare(rate);
+    stage.configure(GENERATE(820.0, 4700.0), GENERATE(10.0, 3000.0));
     auto network = jack();
     int most = 0;
     double volts = 1.0;

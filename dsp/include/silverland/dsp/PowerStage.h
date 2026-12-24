@@ -70,7 +70,7 @@ public:
     [[nodiscard]] int iterations() const noexcept { return m_iterations; }
     [[nodiscard]] double restingCurrent() const noexcept;
 
-    static constexpr int maximumIterations = 20;
+    static constexpr int maximumIterations = 32;
 
 private:
     struct Attempt {

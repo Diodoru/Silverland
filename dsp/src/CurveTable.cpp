@@ -1,5 +1,7 @@
 #include "silverland/dsp/CurveTable.h"
 
+#include <cmath>
+
 namespace silverland {
 
 void CurveTable::computeSlopes() noexcept {
@@ -11,9 +13,11 @@ void CurveTable::computeSlopes() noexcept {
 }
 
 CurveTable::Point CurveTable::at(double x) const noexcept SILVERLAND_NONBLOCKING {
+    // Passed on and never hidden: the guard after the amplifier must see it and reset everything.
+    if (std::isnan(x))
+        return {x, x};
     const double position = (x - m_lowest) / m_step;
-    // Written so that a NaN, for which every comparison is false, reads the first point.
-    if (!(position > 0.0))
+    if (position <= 0.0)
         return {m_points.front().value, 0.0};
     if (position >= intervals)
         return {m_points.back().value, 0.0};
