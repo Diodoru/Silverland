@@ -1,8 +1,10 @@
 #pragma once
 
 #include "CabinetSlot.h"
+#include "silverland/dsp/Amplifier.h"
 #include "silverland/dsp/FaultGuard.h"
 #include "silverland/dsp/Parameters.h"
+#include "silverland/dsp/Presets.h"
 #include "silverland/dsp/SmoothedGain.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -49,6 +51,7 @@ public:
     const CabinetSlot& cabinet() const { return m_cabinet; }
     juce::Result loadCabinet(const juce::File& file);
     void useBuiltInCabinet();
+    void apply(const silverland::Preset& preset);
 
     /// The highest input level since the last call, before any gain. 1 is the clipping point of
     /// the audio interface.
@@ -59,14 +62,16 @@ public:
 
 private:
     float value(silverland::Parameter parameter) const noexcept;
-    bool isCabinetOn() const noexcept;
-    void updateGains() noexcept;
+    bool isOn(silverland::Parameter parameter) const noexcept;
+    void updateControls() noexcept;
     void processMono(std::span<float> samples) noexcept;
 
     juce::AudioProcessorValueTreeState m_parameters;
     std::array<std::atomic<float>*, silverland::parameterSpecs.size()> m_values{};
 
     silverland::SmoothedGain m_inputTrim;
+    silverland::FaultGuard m_inputGuard;
+    silverland::Amplifier m_amplifier;
     silverland::FaultGuard m_guard;
     CabinetSlot m_cabinet;
     silverland::SmoothedGain m_output;

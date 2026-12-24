@@ -1,4 +1,5 @@
 #include "silverland/dsp/Parameters.h"
+#include "silverland/dsp/Presets.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -14,6 +15,17 @@ TEST_CASE("parameter identifiers are the ones saved in projects") {
     CHECK(std::string(spec(Parameter::inputTrim).id) == "input_trim");
     CHECK(std::string(spec(Parameter::output).id) == "output");
     CHECK(std::string(spec(Parameter::cabinet).id) == "cabinet");
+    CHECK(std::string(spec(Parameter::volume).id) == "volume");
+    CHECK(std::string(spec(Parameter::treble).id) == "treble");
+    CHECK(std::string(spec(Parameter::middle).id) == "middle");
+    CHECK(std::string(spec(Parameter::bass).id) == "bass");
+    CHECK(std::string(spec(Parameter::presence).id) == "presence");
+    CHECK(std::string(spec(Parameter::master).id) == "master");
+    CHECK(std::string(spec(Parameter::bright).id) == "bright");
+    CHECK(std::string(spec(Parameter::midBoost).id) == "mid_boost");
+    CHECK(std::string(spec(Parameter::deep).id) == "deep");
+    CHECK(std::string(spec(Parameter::dirtyPreamp).id) == "dirty_preamp");
+    CHECK(std::string(spec(Parameter::dirtyPower).id) == "dirty_power");
 }
 
 TEST_CASE("the parameter table is consistent") {
@@ -23,6 +35,16 @@ TEST_CASE("the parameter table is consistent") {
         CHECK(parameter.minimum < parameter.maximum);
         CHECK(parameter.sanitise(parameter.defaultValue) == parameter.defaultValue);
     }
+}
+
+TEST_CASE("the presets stay within the front panel") {
+    for (const auto& preset : presets)
+        for (std::size_t i = 0; i < preset.values.size(); ++i) {
+            CAPTURE(preset.name, i);
+            const auto& parameter = parameterSpecs[Preset::firstParameter + i];
+            CHECK(parameter.sanitise(preset.values[i]) == preset.values[i]);
+            CHECK((!parameter.isSwitch || preset.values[i] == 0.0f || preset.values[i] == 1.0f));
+        }
 }
 
 TEST_CASE("a parameter never leaves its range") {

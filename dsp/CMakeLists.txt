@@ -19,6 +19,7 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/Parameters.h
     include/silverland/dsp/PassiveNetwork.h
     include/silverland/dsp/PowerStage.h
+    include/silverland/dsp/Presets.h
     include/silverland/dsp/Realtime.h
     include/silverland/dsp/RootFinding.h
     include/silverland/dsp/SmoothedGain.h

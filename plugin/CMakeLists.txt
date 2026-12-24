@@ -5,17 +5,19 @@ juce_add_plugin(Silverland
     # Saved in every REAPER project that uses the plugin: never change these two codes.
     PLUGIN_MANUFACTURER_CODE Slvr
     PLUGIN_CODE Slv1
-    FORMATS VST3
+    FORMATS VST3 Standalone
     VST3_CATEGORIES Fx Distortion
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 set(sources
+    src/AmpLookAndFeel.cpp
     src/CabinetSlot.cpp
     src/PluginEditor.cpp
     src/PluginProcessor.cpp)
 
 target_sources(Silverland PRIVATE
     ${sources}
+    src/AmpLookAndFeel.h
     src/CabinetSlot.h
     src/PluginEditor.h
     src/PluginProcessor.h)
@@ -23,6 +25,9 @@ target_include_directories(Silverland PUBLIC src)
 silverland_strict_sources(${sources})
 
 target_compile_definitions(Silverland PUBLIC
+    # Only the standalone application opens the audio interface. The ASIO sources that come with
+    # JUCE are under the GPLv3: fine for a personal build, to be reviewed before any distribution.
+    JUCE_ASIO=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_WEB_BROWSER=0)

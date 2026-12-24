@@ -1,13 +1,15 @@
 #pragma once
 
+#include "AmpLookAndFeel.h"
 #include "PluginProcessor.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
 #include <memory>
 
-/// A plain panel: knobs, an impulse response button, an input level bar and two clipping lights.
-/// The real front panel waits for the sound to be approved.
+/// The front panel of the amplifier above, and below it what belongs to the plugin: input level,
+/// starting points, cabinet and output.
 class PluginEditor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit PluginEditor(PluginProcessor& processor);
@@ -23,18 +25,29 @@ private:
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
+    struct Switch {
+        juce::ToggleButton button;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
+    };
 
-    void addKnob(Knob& knob, silverland::Parameter parameter);
+    void add(Knob& knob, silverland::Parameter parameter, const char* help);
+    void add(Switch& toggle, silverland::Parameter parameter, const char* help);
+    void choosePreset();
     void chooseCabinet();
     void timerCallback() override;
 
     PluginProcessor& m_processor;
-    juce::LookAndFeel_V4 m_lookAndFeel;
+    AmpLookAndFeel m_lookAndFeel;
+    juce::TooltipWindow m_help{this, 500};
+
+    std::array<Knob, 6> m_ampKnobs;
+    std::array<Switch, 3> m_boosts;
+    std::array<Switch, 2> m_dirt;
 
     Knob m_inputTrim;
     Knob m_output;
-    juce::ToggleButton m_cabinetSwitch;
-    juce::AudioProcessorValueTreeState::ButtonAttachment m_cabinetAttachment;
+    Switch m_cabinet;
+    juce::ComboBox m_presets;
     juce::TextButton m_loadButton;
     juce::TextButton m_builtInButton;
     juce::Label m_cabinetName;

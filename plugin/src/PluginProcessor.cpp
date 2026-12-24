@@ -84,19 +84,23 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
 
 void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     m_maximumBlockSize = std::max(maximumBlockSize, 1);
-    updateGains();
+    updateControls();
     m_inputTrim.prepare(sampleRate);
+    m_inputGuard.prepare(sampleRate);
+    m_amplifier.prepare(sampleRate);
     m_guard.prepare(sampleRate);
-    m_cabinet.prepare(sampleRate, m_maximumBlockSize, isCabinetOn());
+    m_cabinet.prepare(sampleRate, m_maximumBlockSize, isOn(Parameter::cabinet));
     m_output.prepare(sampleRate);
     m_wasBypassed = false;
 }
 
 void PluginProcessor::reset() {
-    updateGains();
+    updateControls();
     m_inputTrim.reset();
+    m_inputGuard.reset();
+    m_amplifier.reset();
     m_guard.reset();
-    m_cabinet.reset(isCabinetOn());
+    m_cabinet.reset(isOn(Parameter::cabinet));
     m_output.reset();
 }
 
@@ -105,13 +109,24 @@ float PluginProcessor::value(Parameter parameter) const noexcept {
         m_values[static_cast<std::size_t>(parameter)]->load(std::memory_order_relaxed));
 }
 
-bool PluginProcessor::isCabinetOn() const noexcept {
-    return value(Parameter::cabinet) >= 0.5f;
+bool PluginProcessor::isOn(Parameter parameter) const noexcept {
+    return value(parameter) >= 0.5f;
 }
 
-void PluginProcessor::updateGains() noexcept {
+void PluginProcessor::updateControls() noexcept {
     m_inputTrim.setTarget(silverland::decibelsToGain(value(Parameter::inputTrim)));
     m_output.setTarget(silverland::decibelsToGain(value(Parameter::output)));
+    m_amplifier.setControls({.volume = value(Parameter::volume),
+                             .treble = value(Parameter::treble),
+                             .middle = value(Parameter::middle),
+                             .bass = value(Parameter::bass),
+                             .presence = value(Parameter::presence),
+                             .master = value(Parameter::master),
+                             .bright = isOn(Parameter::bright),
+                             .midBoost = isOn(Parameter::midBoost),
+                             .deep = isOn(Parameter::deep),
+                             .dirtyPreamp = isOn(Parameter::dirtyPreamp),
+                             .dirtyPower = isOn(Parameter::dirtyPower)});
 }
 
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
@@ -125,7 +140,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (std::exchange(m_wasBypassed, false))
         reset();
 
-    updateGains();
+    updateControls();
 
     // A host should never exceed the block size it announced. If one does, cut the block instead
     // of writing past the end of the convolution buffers.
@@ -155,10 +170,14 @@ void PluginProcessor::processMono(std::span<float> samples) noexcept {
 
     m_inputTrim.process(samples);
 
-    // The amplifier goes here in phase P1b, and is reset when the guard finds a fault.
-    [[maybe_unused]] const bool faulty = m_guard.process(samples);
+    // The first guard keeps a broken input away from the capacitors of the amplifier, which would
+    // take a long time to recover. The second one is for the amplifier itself.
+    [[maybe_unused]] const bool brokenInput = m_inputGuard.process(samples);
+    m_amplifier.process(samples);
+    if (m_guard.process(samples))
+        m_amplifier.reset();
 
-    m_cabinet.process(samples, isCabinetOn(), isNonRealtime());
+    m_cabinet.process(samples, isOn(Parameter::cabinet), isNonRealtime());
     m_output.process(samples);
     if (silverland::applyCeiling(samples))
         m_outputClipped.store(true, std::memory_order_relaxed);
@@ -176,8 +195,18 @@ juce::Result PluginProcessor::loadCabinet(const juce::File& file) {
 }
 
 void PluginProcessor::useBuiltInCabinet() {
-    m_cabinet.useFallback();
+    m_cabinet.useBuiltIn();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void PluginProcessor::apply(const silverland::Preset& preset) {
+    for (std::size_t i = 0; i < preset.values.size(); ++i) {
+        auto* parameter = m_parameters.getParameter(
+            silverland::parameterSpecs[silverland::Preset::firstParameter + i].id);
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(preset.values[i]));
+        parameter->endChangeGesture();
+    }
 }
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
