@@ -108,7 +108,7 @@ TEST_CASE("switching the cabinet back on does not play old notes") {
 
 TEST_CASE("a cabinet sounds the same at every project sample rate") {
     // A 5 kHz tone through a cabinet recorded at 48 kHz.
-    const WavFile wav(silverland::makeFallbackCabinet().samples);
+    const WavFile wav(silverland::makeBuiltInCabinet().samples);
     const auto level = [&](double rate) {
         CabinetSlot cabinet;
         REQUIRE(cabinet.load(wav.file()).wasOk());
@@ -130,7 +130,7 @@ TEST_CASE("a cabinet sounds the same at every project sample rate") {
 }
 
 TEST_CASE("the sample rate of the project can change") {
-    const WavFile wav(silverland::makeFallbackCabinet().samples);
+    const WavFile wav(silverland::makeBuiltInCabinet().samples);
     CabinetSlot changed;
     REQUIRE(changed.load(wav.file()).wasOk());
     for (const double rate : {48000.0, 96000.0, 44100.0})
@@ -252,4 +252,13 @@ TEST_CASE("cabinets can be changed from another thread while playing") {
         healthy = allFinite(run(cabinet, pluck(blockSize))) && healthy;
     loader.join();
     CHECK(healthy);
+}
+
+TEST_CASE("a recording is refused as a cabinet, and the current cabinet keeps playing") {
+    const WavFile recording(pluck(4 * static_cast<int>(sampleRate)));
+    CabinetSlot cabinet;
+    const auto before = cabinet.description();
+    CHECK(cabinet.load(recording.file()).failed());
+    CHECK(cabinet.description() == before);
+    CHECK(cabinet.file() == juce::File());
 }

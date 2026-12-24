@@ -26,7 +26,7 @@ juce::String describe(silverland::ImpulseResponseError error) {
 } // namespace
 
 CabinetSlot::CabinetSlot() {
-    useFallback();
+    useBuiltIn();
 }
 
 juce::Result CabinetSlot::read(const juce::File& file, silverland::ImpulseResponse& response) {
@@ -38,6 +38,14 @@ juce::Result CabinetSlot::read(const juce::File& file, silverland::ImpulseRespon
         format.createReaderFor(file.createInputStream().release(), true));
     if (reader == nullptr)
         return juce::Result::fail("ce n'est pas un fichier WAV lisible");
+
+    // The usual mistake: a song or a guitar take instead of an impulse response. Convolved, its
+    // first half second gives a blur that nobody would trace back to the file.
+    constexpr double longestPlausibleSeconds = 3.0;
+    if (static_cast<double>(reader->lengthInSamples) > longestPlausibleSeconds * reader->sampleRate)
+        return juce::Result::fail(juce::String::fromUTF8(
+            "trop long pour une IR de baffle. Pour écouter un enregistrement à travers l'ampli, "
+            "place-le sur la piste"));
 
     // Read one sample past the limit, so that the core knows there was more and fades the cut.
     const double longest = silverland::maximumImpulseResponseSeconds * reader->sampleRate + 1.0;
@@ -74,7 +82,7 @@ void CabinetSlot::restore(const juce::File& file) {
     }
 
     if (file == juce::File()) {
-        useFallback();
+        useBuiltIn();
         return;
     }
 
@@ -82,14 +90,14 @@ void CabinetSlot::restore(const juce::File& file) {
         select({file, file.getLastModificationTime(),
                 file.getFileName() + " : " + result.getErrorMessage() +
                     juce::String::fromUTF8(" (baffle intégré utilisé)"),
-                silverland::makeFallbackCabinet()});
+                silverland::makeBuiltInCabinet()});
 }
 
-void CabinetSlot::useFallback() {
+void CabinetSlot::useBuiltIn() {
     select({{},
             juce::File().getLastModificationTime(),
             juce::String::fromUTF8("Baffle intégré"),
-            silverland::makeFallbackCabinet()});
+            silverland::makeBuiltInCabinet()});
 }
 
 juce::File CabinetSlot::file() const {

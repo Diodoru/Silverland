@@ -169,18 +169,37 @@ ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate) {
     return result;
 }
 
-ImpulseResponse makeFallbackCabinet() {
+ImpulseResponse makeBuiltInCabinet() {
     constexpr double sampleRate = 48000.0;
-    constexpr double lengthSeconds = 0.04;
+    constexpr double lengthSeconds = 0.06;
 
     ImpulseResponse response;
     response.sampleRate = sampleRate;
     response.samples.resize(static_cast<std::size_t>(lengthSeconds * sampleRate));
 
+    const auto peak = [](double frequency, double q, double decibels) {
+        return Biquad::peak(sampleRate, frequency, q, decibels);
+    };
     std::initializer_list<Biquad> design{
-        Biquad::highPass(sampleRate, 80.0, 0.9),  Biquad::peak(sampleRate, 120.0, 1.0, 3.0),
-        Biquad::peak(sampleRate, 450.0, 0.8, -4), Biquad::peak(sampleRate, 2600.0, 1.0, 5.0),
-        Biquad::lowPass(sampleRate, 5000.0, 0.9), Biquad::lowPass(sampleRate, 5500.0, 0.6),
+        // The open back lets the lows go round; the close microphone gives some of them back.
+        Biquad::highPass(sampleRate, 75.0, 0.8),
+        peak(115.0, 1.2, 4.0),
+        peak(230.0, 2.0, 1.5),
+        peak(420.0, 1.1, -3.5),
+        peak(780.0, 3.0, 1.5),
+        // The paper cone stops moving as one piece, and rings at frequencies of its own.
+        peak(1150.0, 4.0, -2.0),
+        peak(1600.0, 3.0, 2.0),
+        peak(2050.0, 5.0, -2.0),
+        peak(2650.0, 2.0, 3.5),
+        peak(3300.0, 5.0, -2.5),
+        peak(3900.0, 4.0, 3.0),
+        peak(4700.0, 6.0, -5.0),
+        // Then it goes silent, steeply.
+        Biquad::lowPass(sampleRate, 5000.0, 1.1),
+        Biquad::lowPass(sampleRate, 5600.0, 0.6),
+        peak(6600.0, 5.0, -6.0),
+        peak(8200.0, 4.0, 4.0),
     };
     std::vector<Biquad> filters(design);
 

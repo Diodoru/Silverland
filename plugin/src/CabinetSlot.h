@@ -28,7 +28,7 @@ public:
     /// already in use and unchanged: hosts restore the state on every undo.
     void restore(const juce::File& file);
 
-    void useFallback();
+    void useBuiltIn();
 
     /// The chosen file, or an empty path for the built-in cabinet.
     [[nodiscard]] juce::File file() const;

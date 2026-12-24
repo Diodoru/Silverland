@@ -26,8 +26,8 @@ inline constexpr double maximumImpulseResponseSeconds = 0.5;
 /// The same loudspeaker at another sample rate: same gain at every frequency both rates can carry.
 [[nodiscard]] ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate);
 
-/// A plain guitar cabinet curve made of a few filters, so that the plugin is playable without any
-/// file. It is a placeholder: the amp must not be judged through it.
-[[nodiscard]] ImpulseResponse makeFallbackCabinet();
+/// The cabinet of the plugin: a model of an open-back 12-inch cabinet with a close microphone, made
+/// of filters and not of a recording. Playable without any file, and free of anyone's rights.
+[[nodiscard]] ImpulseResponse makeBuiltInCabinet();
 
 } // namespace silverland
