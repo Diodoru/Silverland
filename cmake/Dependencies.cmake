@@ -24,4 +24,16 @@ if(SILVERLAND_BUILD_PLUGIN)
         DOWNLOAD_EXTRACT_TIMESTAMP ON
         SYSTEM)
     FetchContent_MakeAvailable(JUCE)
+
+    # The plugin validator, only run and never shipped (GPL-3.0). Not 2.0: still in beta, and its
+    # command line differs.
+    if(WIN32 AND NOT SILVERLAND_SANITIZER)
+        FetchContent_Declare(pluginval
+            URL https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+            URL_HASH SHA256=c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+            DOWNLOAD_DIR "${SILVERLAND_DOWNLOADS}"
+            DOWNLOAD_NAME pluginval-1.0.4.zip
+            DOWNLOAD_EXTRACT_TIMESTAMP ON)
+        FetchContent_MakeAvailable(pluginval)
+    endif()
 endif()
