@@ -1,0 +1,25 @@
+# Build trees and downloaded archives
+/build/
+/.deps/
+
+# Local editor files
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+
+# Audio is never versioned: takes stay local, third-party IRs and captures
+# may not be redistributed (docs/adr/0004-calibration-et-tests.md).
+*.wav
+*.aif
+*.aiff
+*.flac
+*.nam
+*.reapeaks
+
+*.log
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.DS_Store
