@@ -11,9 +11,9 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 | Phase | Contenu | État |
 |---|---|---|
 | P0 | Dépôt, règles, ADR, CI ; prises DI et écoute des témoins | en cours |
-| P1 | Tête d'ampli complète, baffle intégré, façade, application autonome | à essayer |
-| P2 | Calibration à l'oreille | à venir |
-| P3 | Reverb à ressorts, sag, choix de baffles et de micros | à venir |
+| P1 | Tête d'ampli complète, baffle intégré, façade, application autonome | acceptée à l'écoute le 25/12/2026 |
+| P2 | Calibration à l'oreille | au fil des retours |
+| P3 | Reverb à ressorts, sag, choix de baffles et de micros | en cours |
 | P4 | Pédales avant l'ampli, delay et reverb de pièce après | à venir |
 | P5 | Presets, accordeur, façade définitive | à venir |
 
