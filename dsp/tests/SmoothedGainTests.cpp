@@ -1,0 +1,55 @@
+#include "silverland/dsp/SmoothedGain.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+using Catch::Matchers::WithinAbs;
+using silverland::SmoothedGain;
+
+namespace {
+constexpr double sampleRate = 48000.0;
+
+std::vector<float> glide(std::size_t blockSize) {
+    SmoothedGain gain;
+    gain.prepare(sampleRate);
+    gain.setTarget(0.25f);
+
+    std::vector<float> samples(4800, 1.0f);
+    for (std::size_t start = 0; start < samples.size(); start += blockSize)
+        gain.process(
+            std::span(samples).subspan(start, std::min(blockSize, samples.size() - start)));
+    return samples;
+}
+} // namespace
+
+TEST_CASE("a gain glides to its target without a step") {
+    const auto samples = glide(512);
+
+    float largestStep = 0.0f;
+    for (std::size_t i = 1; i < samples.size(); ++i)
+        largestStep = std::max(largestStep, std::abs(samples[i] - samples[i - 1]));
+
+    CHECK(largestStep < 0.002f);
+    CHECK_THAT(samples.back(), WithinAbs(0.25, 1.0e-3));
+}
+
+TEST_CASE("a gliding gain does not depend on the block size") {
+    const auto reference = glide(4800);
+    for (const std::size_t blockSize : {1u, 17u, 64u, 441u})
+        CHECK(glide(blockSize) == reference);
+}
+
+TEST_CASE("resetting a gain jumps to the target") {
+    SmoothedGain gain;
+    gain.prepare(sampleRate);
+    gain.setTarget(0.5f);
+    gain.reset();
+
+    std::vector<float> samples(1, 1.0f);
+    gain.process(samples);
+    CHECK_THAT(samples[0], WithinAbs(0.5, 1.0e-7));
+}

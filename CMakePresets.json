@@ -1,0 +1,37 @@
+{
+  "version": 8,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows",
+      "displayName": "Windows (Visual Studio 2022)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows"
+    },
+    {
+      "name": "windows-asan",
+      "displayName": "Windows with AddressSanitizer",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/build/windows-asan",
+      "cacheVariables": { "SILVERLAND_SANITIZER": "address" }
+    },
+    {
+      "name": "linux-core",
+      "displayName": "Linux, DSP core only (CI)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-core",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SILVERLAND_BUILD_PLUGIN": "OFF"
+      }
+    },
+    {
+      "name": "linux-plugin",
+      "displayName": "Linux, plugin tests (CI)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-plugin",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    }
+  ]
+}
