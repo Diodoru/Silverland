@@ -23,8 +23,8 @@ Prérequis : Visual Studio Build Tools 2022 avec les composants C++ et CMake. JU
 sont téléchargés à la première configuration, à des versions figées et vérifiées par empreinte.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\check.ps1     # tout vérifier
-powershell -ExecutionPolicy Bypass -File tools\install.ps1   # installer le VST3 pour REAPER
+powershell -ExecutionPolicy RemoteSigned -File tools\check.ps1     # tout vérifier
+powershell -ExecutionPolicy RemoteSigned -File tools\install.ps1   # installer le VST3 pour REAPER
 ```
 
 ## Documentation
