@@ -116,6 +116,20 @@ TEST_CASE("bypassed, the guitar still reaches both sides") {
     }
 }
 
+TEST_CASE("bypassed, a stereo input goes through untouched") {
+    Fixture fixture;
+    const auto stereo = juce::AudioChannelSet::stereo();
+    REQUIRE(fixture.plugin.setBusesLayout({{stereo}, {stereo}}));
+
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    juce::MidiBuffer midi;
+    juce::FloatVectorOperations::fill(buffer.getWritePointer(0), 0.1f, blockSize);
+    juce::FloatVectorOperations::fill(buffer.getWritePointer(1), 0.2f, blockSize);
+    fixture.plugin.processBlockBypassed(buffer, midi);
+    CHECK(buffer.getSample(0, 0) == 0.1f);
+    CHECK(buffer.getSample(1, 0) == 0.2f);
+}
+
 TEST_CASE("coming back from the bypass does not play old notes") {
     const WavFile wav(longDecay());
     Fixture fixture;
@@ -264,6 +278,26 @@ TEST_CASE("a value that is not a number is not kept in the project") {
 
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     CHECK(fixture.plugin.parameters().getRawParameterValue("output")->load() == 0.0f);
+}
+
+TEST_CASE("a parameter added since the project was saved takes its default, and keeps it") {
+    juce::MemoryBlock state;
+    {
+        Fixture fixture;
+        fixture.plugin.getStateInformation(state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(),
+                                                          static_cast<int>(state.getSize()));
+        xml->removeChildElement(xml->getChildByAttribute("id", "cabinet"), true);
+        juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    }
+
+    // The second round matters: JUCE writes back a parameter it did not find without its value.
+    for (int round = 0; round < 3; ++round) {
+        Fixture fixture;
+        fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        CHECK(fixture.plugin.parameters().getRawParameterValue("cabinet")->load() == 1.0f);
+        fixture.plugin.getStateInformation(state);
+    }
 }
 
 // Proves the absence of data races only under ThreadSanitizer, in the Linux CI.

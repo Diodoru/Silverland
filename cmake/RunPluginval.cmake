@@ -18,5 +18,7 @@ foreach(attempt 1 2)
     if(result EQUAL 0)
         return()
     endif()
+    # Kept, so that a crash hidden by a good second run leaves a trace.
+    file(COPY_FILE "${LOG}" "${LOG}.crash${attempt}")
 endforeach()
 message(FATAL_ERROR "pluginval reported SUCCESS but crashed twice (result: ${result}), see ${LOG}")

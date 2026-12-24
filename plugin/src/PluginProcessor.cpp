@@ -44,15 +44,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
 }
 
 /// Brings the saved values back into range. A NaN would not reach the sound, but it would be shown
-/// to the host and written again at every save.
+/// to the host and written again at every save. A parameter without a value is one that did not
+/// exist when the project was saved: it takes its default.
 void sanitise(juce::ValueTree& state) {
-    for (const auto& spec : silverland::parameterSpecs)
-        if (auto child = state.getChildWithProperty("id", spec.id); child.isValid())
-            child.setProperty("value", spec.sanitise(static_cast<float>(child["value"])), nullptr);
+    for (const auto& spec : silverland::parameterSpecs) {
+        auto child = state.getChildWithProperty("id", spec.id);
+        if (!child.isValid())
+            continue;
+        const float value =
+            child.hasProperty("value") ? static_cast<float>(child["value"]) : spec.defaultValue;
+        child.setProperty("value", static_cast<double>(spec.sanitise(value)), nullptr);
+    }
 }
 
-void copyLeftToOthers(juce::AudioBuffer<float>& buffer) {
-    for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
+/// Fills the channels from `first` on with the left one.
+void spreadLeft(juce::AudioBuffer<float>& buffer, int first) {
+    for (int channel = first; channel < buffer.getNumChannels(); ++channel)
         buffer.copyFrom(channel, 0, buffer, 0, 0, buffer.getNumSamples());
 }
 
@@ -128,14 +135,15 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
         processMono({left + start, static_cast<std::size_t>(count)});
     }
 
-    copyLeftToOthers(buffer);
+    spreadLeft(buffer, 1);
 }
 
 void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     m_wasBypassed = true;
-    // The guitar comes in on the left only: the default version would leave the right side silent.
-    if (buffer.getNumChannels() > 0)
-        copyLeftToOthers(buffer);
+    // The default version would leave the right side silent, since the guitar comes in mono. A
+    // stereo input goes through as it is.
+    if (const int inputs = getMainBusNumInputChannels(); inputs > 0)
+        spreadLeft(buffer, inputs);
 }
 
 void PluginProcessor::processMono(std::span<float> samples) noexcept {
