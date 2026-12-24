@@ -23,8 +23,8 @@ if (-not $SkipFormat) {
 
 if ($Asan) {
     # The sanitizer runtime is not on the PATH outside a developer prompt.
-    $runtime = Get-ChildItem (Join-Path $visualStudio 'VC\Tools\MSVC\*\bin\Hostx64\x64') `
-        -Filter 'clang_rt.asan_dynamic-x86_64.dll' | Select-Object -Last 1
+    $library = 'VC\Tools\MSVC\*\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll'
+    $runtime = Get-ChildItem (Join-Path $visualStudio $library) | Select-Object -Last 1
     if (-not $runtime) { throw 'The AddressSanitizer runtime is not installed.' }
     $env:PATH = "$($runtime.DirectoryName);$env:PATH"
 

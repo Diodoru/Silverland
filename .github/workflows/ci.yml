@@ -91,7 +91,7 @@ jobs:
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev
-          libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev xvfb
+          libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev xvfb
       - run: cmake --preset linux-plugin -DSILVERLAND_SANITIZER=thread
       - run: cmake --build build/linux-plugin --target silverland_plugin_tests
       - run: >
