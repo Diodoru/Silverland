@@ -3,7 +3,9 @@
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Plugin = Join-Path $Root 'build\windows\plugin\Silverland_artefacts\Release\VST3\Silverland.vst3'
+$Artefacts = Join-Path $Root 'build\windows\plugin\Silverland_artefacts\Release'
+$Plugin = Join-Path $Artefacts 'VST3\Silverland.vst3'
+$Application = Join-Path $Artefacts 'Standalone\Silverland.exe'
 
 function Find-VisualStudio {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

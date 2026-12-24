@@ -1,12 +1,20 @@
-# Copies the Release VST3 to the user folder that REAPER scans. No administrator rights needed.
+# Copies the Release VST3 to the user folder that REAPER scans, and the standalone application next to
+# the other programs of the user. No administrator rights needed.
 . (Join-Path $PSScriptRoot 'Common.ps1')
 
-if (-not (Test-Path $Plugin)) { throw 'Nothing to install yet: run tools\check.ps1 first.' }
-if (Get-Process reaper -ErrorAction SilentlyContinue) {
-    throw 'REAPER is running and keeps the plugin file open: close it, then run this again.'
+foreach ($product in $Plugin, $Application) {
+    if (-not (Test-Path $product)) { throw 'Nothing to install yet: run tools\check.ps1 first.' }
+}
+foreach ($process in 'reaper', 'Silverland') {
+    if (Get-Process $process -ErrorAction SilentlyContinue) {
+        throw "$process is running and keeps the files open: close it, then run this again."
+    }
 }
 
-$destination = Join-Path $env:LOCALAPPDATA 'Programs\Common\VST3'
-New-Item -ItemType Directory -Force $destination | Out-Null
-Copy-Item $Plugin $destination -Recurse -Force
-Write-Host "Installed: $(Join-Path $destination 'Silverland.vst3')" -ForegroundColor Green
+$pluginFolder = Join-Path $env:LOCALAPPDATA 'Programs\Common\VST3'
+$applicationFolder = Join-Path $env:LOCALAPPDATA 'Programs\Silverland'
+New-Item -ItemType Directory -Force $pluginFolder, $applicationFolder | Out-Null
+Copy-Item $Plugin $pluginFolder -Recurse -Force
+Copy-Item $Application $applicationFolder -Force
+Write-Host "VST3:        $(Join-Path $pluginFolder 'Silverland.vst3')" -ForegroundColor Green
+Write-Host "Application: $(Join-Path $applicationFolder 'Silverland.exe')" -ForegroundColor Green
