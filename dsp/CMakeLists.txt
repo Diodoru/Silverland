@@ -1,23 +1,42 @@
 set(sources
+    src/Amplifier.cpp
+    src/CurveTable.cpp
     src/FaultGuard.cpp
     src/ImpulseResponse.cpp
-    src/SmoothedGain.cpp)
+    src/Oversampler.cpp
+    src/PowerStage.cpp
+    src/SmoothedGain.cpp
+    src/TriodeStage.cpp
+    src/Tubes.cpp)
 
 add_library(silverland_dsp STATIC
     ${sources}
+    include/silverland/dsp/Amplifier.h
+    include/silverland/dsp/CurveTable.h
     include/silverland/dsp/FaultGuard.h
     include/silverland/dsp/ImpulseResponse.h
+    include/silverland/dsp/Oversampler.h
     include/silverland/dsp/Parameters.h
+    include/silverland/dsp/PassiveNetwork.h
+    include/silverland/dsp/PowerStage.h
     include/silverland/dsp/Realtime.h
-    include/silverland/dsp/SmoothedGain.h)
+    include/silverland/dsp/RootFinding.h
+    include/silverland/dsp/SmoothedGain.h
+    include/silverland/dsp/TriodeStage.h
+    include/silverland/dsp/Tubes.h)
 target_include_directories(silverland_dsp PUBLIC include)
 silverland_strict_sources(${sources})
 
 set(test_sources
+    tests/AmplifierTests.cpp
     tests/FaultGuardTests.cpp
     tests/ImpulseResponseTests.cpp
+    tests/OversamplerTests.cpp
     tests/ParametersTests.cpp
-    tests/SmoothedGainTests.cpp)
+    tests/PassiveNetworkTests.cpp
+    tests/PowerStageTests.cpp
+    tests/SmoothedGainTests.cpp
+    tests/TubesTests.cpp)
 
 add_executable(silverland_dsp_tests ${test_sources})
 target_link_libraries(silverland_dsp_tests PRIVATE silverland_dsp Catch2::Catch2WithMain)

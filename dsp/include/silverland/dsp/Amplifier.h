@@ -1,0 +1,97 @@
+#pragma once
+
+#include "silverland/dsp/Oversampler.h"
+#include "silverland/dsp/PassiveNetwork.h"
+#include "silverland/dsp/PowerStage.h"
+#include "silverland/dsp/Realtime.h"
+#include "silverland/dsp/TriodeStage.h"
+
+#include <array>
+#include <span>
+
+namespace silverland {
+
+/// The front panel. Knobs go from 0 to 10, as printed on it.
+struct AmplifierControls {
+    float volume = 5.0f;
+    float treble = 5.0f;
+    float middle = 5.0f;
+    float bass = 5.0f;
+    float presence = 3.0f;
+    float master = 6.0f;
+    bool bright = false;
+    bool midBoost = false;
+    bool deep = false;
+    bool dirtyPreamp = false;
+    bool dirtyPower = false;
+};
+
+/// The whole amplifier head, from the guitar jack to the loudspeaker terminals
+/// (docs/adr/0002-chaine-dsp.md). Samples are in dBFS on both sides, volts in between.
+class Amplifier {
+public:
+    /// 0 dBFS on a Scarlett 2i2 at its minimum gain: 12 dBu.
+    static constexpr double inputVolts = 4.36;
+    /// Loudspeaker voltage for 0 dBFS. 50 W into 8 ohms peak at 28 V, but the loudspeaker kicks
+    /// back higher than that, and the cabinet adds its own resonances.
+    static constexpr double outputVolts = 100.0;
+
+    /// Voltages of the last sample, for the measurements.
+    struct Nodes {
+        double grid1, plate1, grid2, plate2, grid3, plate3, inverterGrid, speaker;
+    };
+
+    Amplifier();
+
+    // The stages refer to the tube curve held here.
+    Amplifier(const Amplifier&) = delete;
+    Amplifier& operator=(const Amplifier&) = delete;
+
+    void prepare(double sampleRate) noexcept;
+
+    /// Silence everywhere, and the knobs where they should be.
+    void reset() noexcept SILVERLAND_NONBLOCKING;
+
+    /// The knobs get there gradually, whatever the block size.
+    void setControls(const AmplifierControls& controls) noexcept SILVERLAND_NONBLOCKING;
+
+    void process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING;
+
+    [[nodiscard]] const Nodes& nodes() const noexcept { return m_nodes; }
+    [[nodiscard]] const PowerStage& powerStage() const noexcept { return m_power; }
+
+private:
+    /// Position of every control, from 0 to 1.
+    struct Positions {
+        double volume, treble, middle, bass, presence, master;
+        double bright, midBoost, deep, dirtyPreamp, dirtyPower;
+    };
+    static constexpr std::size_t controlCount = 11;
+    static_assert(sizeof(Positions) == controlCount * sizeof(double));
+
+    void moveControls() noexcept SILVERLAND_NONBLOCKING;
+    void configure() noexcept SILVERLAND_NONBLOCKING;
+    double processVolts(double guitar) noexcept SILVERLAND_NONBLOCKING;
+
+    double m_sampleRate = 48000.0;
+    Oversampler m_oversampler;
+
+    TriodeCurve m_curve;
+    PassiveNetwork<1, 1> m_input;
+    TriodeStage m_first;
+    PassiveNetwork<8, 5> m_toneStack;
+    TriodeStage m_second;
+    PassiveNetwork<3, 3> m_mixer;
+    TriodeStage m_third;
+    PassiveNetwork<5, 3> m_masterNetwork;
+    PowerStage m_power;
+
+    std::array<double, controlCount> m_targets{};
+    std::array<double, controlCount> m_positions{};
+    double m_controlCoefficient = 1.0;
+    int m_samplesToNextControl = 0;
+
+    Nodes m_nodes{};
+};
+
+} // namespace silverland
