@@ -14,9 +14,10 @@
 
 /// The VST3 shell. The guitar is mono: the left input goes through the chain, and the result is
 /// copied to both outputs.
-class PluginProcessor final : public juce::AudioProcessor {
+class PluginProcessor final : public juce::AudioProcessor, private juce::Timer {
 public:
     PluginProcessor();
+    ~PluginProcessor() override;
 
     void prepareToPlay(double sampleRate, int maximumBlockSize) override;
     void releaseResources() override {}
@@ -63,6 +64,8 @@ public:
 private:
     float value(silverland::Parameter parameter) const noexcept;
     bool isOn(silverland::Parameter parameter) const noexcept;
+    silverland::CabinetSettings cabinetSettings() const noexcept;
+    void timerCallback() override;
     void updateControls() noexcept;
     void processMono(std::span<float> samples) noexcept;
 

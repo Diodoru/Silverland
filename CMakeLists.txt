@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(Silverland VERSION 0.2.0 LANGUAGES C CXX)
+project(Silverland VERSION 0.3.0 LANGUAGES C CXX)
 
 option(SILVERLAND_BUILD_PLUGIN "Build the JUCE plugin and its tests" ON)
 set(SILVERLAND_SANITIZER "" CACHE STRING

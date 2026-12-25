@@ -18,6 +18,8 @@ const juce::Identifier cabinetFileProperty{"cabinetFile"};
 /// Raise it when the meaning of a saved value changes, and convert older states on load.
 constexpr int stateVersion = 1;
 
+constexpr int cabinetChecksPerSecond = 15;
+
 /// The version of the plugin that introduced the parameters. JUCE wants it, only AU uses it.
 constexpr int versionHint = 1;
 
@@ -26,15 +28,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
 
     for (const auto& spec : silverland::parameterSpecs) {
         const juce::ParameterID id{spec.id, versionHint};
-        if (spec.isSwitch) {
+        if (spec.kind == silverland::ParameterSpec::Kind::toggle) {
             layout.add(std::make_unique<juce::AudioParameterBool>(id, spec.name,
                                                                   spec.defaultValue >= 0.5f));
+        } else if (spec.kind == silverland::ParameterSpec::Kind::choice) {
+            juce::StringArray names;
+            for (const char* name : spec.choices)
+                names.add(juce::String::fromUTF8(name));
+            layout.add(std::make_unique<juce::AudioParameterChoice>(
+                id, spec.name, names, static_cast<int>(spec.defaultValue),
+                juce::AudioParameterChoiceAttributes().withAutomatable(spec.isAutomatable)));
         } else {
             layout.add(std::make_unique<juce::AudioParameterFloat>(
                 id, spec.name, juce::NormalisableRange<float>(spec.minimum, spec.maximum),
                 spec.defaultValue,
                 juce::AudioParameterFloatAttributes()
                     .withLabel(spec.unit)
+                    .withAutomatable(spec.isAutomatable)
                     .withStringFromValueFunction(
                         [](float value, int) { return juce::String(value, 1); })));
         }
@@ -72,6 +82,11 @@ PluginProcessor::PluginProcessor()
       m_parameters(*this, nullptr, stateType, makeLayout()) {
     for (std::size_t i = 0; i < m_values.size(); ++i)
         m_values[i] = m_parameters.getRawParameterValue(silverland::parameterSpecs[i].id);
+    startTimerHz(cabinetChecksPerSecond);
+}
+
+PluginProcessor::~PluginProcessor() {
+    stopTimer();
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
@@ -89,6 +104,7 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     m_inputGuard.prepare(sampleRate);
     m_amplifier.prepare(sampleRate);
     m_guard.prepare(sampleRate);
+    m_cabinet.follow(cabinetSettings());
     m_cabinet.prepare(sampleRate, m_maximumBlockSize, isOn(Parameter::cabinet));
     m_output.prepare(sampleRate);
     m_wasBypassed = false;
@@ -113,6 +129,21 @@ bool PluginProcessor::isOn(Parameter parameter) const noexcept {
     return value(parameter) >= 0.5f;
 }
 
+silverland::CabinetSettings PluginProcessor::cabinetSettings() const noexcept {
+    const auto choice = [this](Parameter parameter) {
+        return static_cast<int>(value(parameter) + 0.5f);
+    };
+    return {static_cast<silverland::CabinetModel>(choice(Parameter::cabinetModel)),
+            static_cast<silverland::Microphone>(choice(Parameter::microphone)),
+            value(Parameter::microphonePosition)};
+}
+
+/// The knobs of the cabinet can move from any thread, the audio thread included. The cabinet is
+/// computed here, on the message thread.
+void PluginProcessor::timerCallback() {
+    m_cabinet.follow(cabinetSettings());
+}
+
 void PluginProcessor::updateControls() noexcept {
     m_inputTrim.setTarget(silverland::decibelsToGain(value(Parameter::inputTrim)));
     m_output.setTarget(silverland::decibelsToGain(value(Parameter::output)));
@@ -126,7 +157,10 @@ void PluginProcessor::updateControls() noexcept {
                              .midBoost = isOn(Parameter::midBoost),
                              .deep = isOn(Parameter::deep),
                              .dirtyPreamp = isOn(Parameter::dirtyPreamp),
-                             .dirtyPower = isOn(Parameter::dirtyPower)});
+                             .dirtyPower = isOn(Parameter::dirtyPower),
+                             .reverb = value(Parameter::reverb),
+                             .dwell = value(Parameter::dwell),
+                             .sag = value(Parameter::sag)});
 }
 
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
@@ -184,7 +218,8 @@ void PluginProcessor::processMono(std::span<float> samples) noexcept {
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
-    return silverland::maximumImpulseResponseSeconds;
+    // The springs ring for some 3 seconds. The host must not cut them at the end of a render.
+    return silverland::maximumImpulseResponseSeconds + 4.0;
 }
 
 juce::Result PluginProcessor::loadCabinet(const juce::File& file) {
@@ -195,7 +230,7 @@ juce::Result PluginProcessor::loadCabinet(const juce::File& file) {
 }
 
 void PluginProcessor::useBuiltInCabinet() {
-    m_cabinet.useBuiltIn();
+    m_cabinet.useBuiltIn(cabinetSettings());
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 
@@ -229,7 +264,8 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     m_parameters.replaceState(state);
 
     const auto path = state[cabinetFileProperty].toString();
-    m_cabinet.restore(juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File());
+    m_cabinet.restore(juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File(),
+                      cabinetSettings());
 }
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor() {

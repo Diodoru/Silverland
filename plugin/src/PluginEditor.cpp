@@ -6,7 +6,7 @@ using silverland::Parameter;
 
 namespace {
 
-constexpr int width = 940;
+constexpr int width = 1160;
 constexpr int height = 400;
 constexpr int refreshRate = 30;
 constexpr float meterFloor = -60.0f;
@@ -14,10 +14,10 @@ constexpr float meterFloor = -60.0f;
 /// Just under full scale: a converter that clips stays at its highest code, a hair below 1.
 constexpr float clippingLevel = 0.999f;
 
-const juce::Rectangle<int> frontPanel{20, 18, 900, 186};
-const juce::Rectangle<int> grille{20, 218, 900, 164};
-const juce::Rectangle<int> utilityPanel{36, 262, 868, 106};
-const juce::Point<float> lampCentre{894.0f, 111.0f};
+const juce::Rectangle<int> frontPanel{20, 18, 1120, 186};
+const juce::Rectangle<int> grille{20, 218, 1120, 164};
+const juce::Rectangle<int> utilityPanel{36, 262, 1088, 106};
+const juce::Point<float> lampCentre{1116.0f, 111.0f};
 
 void drawCloth(juce::Graphics& graphics, juce::Rectangle<int> area) {
     const juce::Graphics::ScopedSaveState state(graphics);
@@ -49,9 +49,15 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
         "Médiums. Monte-les pour percer et pour saturer un peu plus.");
     add(m_ampKnobs[3], Parameter::bass,
         "Graves. Baisse-les quand tu montes le Volume, pour rester ferme.");
-    add(m_ampKnobs[4], Parameter::presence, "Présence : mordant de l'étage de puissance.");
-    add(m_ampKnobs[5], Parameter::master,
+    add(m_ampKnobs[4], Parameter::reverb,
+        "Reverb à ressorts. À zéro, elle est coupée. Discrète vers 3, immense vers 8.");
+    add(m_ampKnobs[5], Parameter::dwell,
+        "Force envoyée dans les ressorts. Bas : reverb claire. Haut : dense et un peu saturée.");
+    add(m_ampKnobs[6], Parameter::presence, "Présence : mordant de l'étage de puissance.");
+    add(m_ampKnobs[7], Parameter::master,
         "Niveau envoyé aux lampes de puissance. Haut : elles saturent aussi.");
+    add(m_ampKnobs[8], Parameter::sag,
+        "Souplesse : l'ampli s'affaisse un peu sur l'attaque, puis remonte. À zéro, il est ferme.");
     for (Knob& knob : m_ampKnobs)
         knob.slider.getProperties().set(AmpLookAndFeel::scaleProperty, true);
 
@@ -69,6 +75,13 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     add(m_cabinet, Parameter::cabinet,
         "L'enceinte de l'ampli. À couper seulement si tu utilises un autre baffle.");
     m_cabinet.button.setButtonText("BAFFLE");
+    add(m_cabinetModel, Parameter::cabinetModel,
+        "Nombre et taille des haut-parleurs. Ouvert à l'arrière : aéré. Fermé : plus compact.");
+    add(m_microphone, Parameter::microphone,
+        "Dynamique : direct et mordant. Ruban : rond et sombre. Statique : ouvert et détaillé.");
+    add(m_microphonePosition, Parameter::microphonePosition,
+        "Place du micro. 0 : au centre du haut-parleur, brillant. 10 : au bord, doux.");
+    m_microphonePosition.label.setText("MICRO", juce::dontSendNotification);
 
     m_presets.setTextWhenNothingSelected(juce::String::fromUTF8("Réglages de départ..."));
     for (const auto& preset : silverland::presets)
@@ -124,6 +137,16 @@ void PluginEditor::add(Switch& toggle, Parameter parameter, const char* help) {
         m_processor.parameters(), description.id, toggle.button);
 }
 
+void PluginEditor::add(Choice& choice, Parameter parameter, const char* help) {
+    const auto& description = spec(parameter);
+    for (const char* name : description.choices)
+        choice.box.addItem(juce::String::fromUTF8(name), choice.box.getNumItems() + 1);
+    choice.box.setTooltip(juce::String::fromUTF8(help));
+    addAndMakeVisible(choice.box);
+    choice.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        m_processor.parameters(), description.id, choice.box);
+}
+
 void PluginEditor::choosePreset() {
     const int index = m_presets.getSelectedItemIndex();
     if (index < 0)
@@ -166,6 +189,11 @@ void PluginEditor::timerCallback() {
     repaint(m_meterArea);
 
     m_cabinetName.setText(m_processor.cabinet().description(), juce::dontSendNotification);
+    // A file already holds its own speaker and microphone.
+    const bool isBuiltIn = m_processor.cabinet().isBuiltIn();
+    m_cabinetModel.box.setEnabled(isBuiltIn);
+    m_microphone.box.setEnabled(isBuiltIn);
+    m_microphonePosition.slider.setEnabled(isBuiltIn);
 }
 
 void PluginEditor::mouseDown(const juce::MouseEvent& event) {
@@ -239,8 +267,8 @@ void PluginEditor::resized() {
         boost.button.setBounds(boosts.removeFromTop(166 / 3).reduced(0, 8));
     panel.removeFromLeft(4);
     for (Knob& knob : m_ampKnobs)
-        place(knob, panel.removeFromLeft(106));
-    panel.removeFromLeft(12);
+        place(knob, panel.removeFromLeft(94));
+    panel.removeFromLeft(8);
     auto dirt = panel.removeFromLeft(82).reduced(0, 28);
     for (Switch& toggle : m_dirt)
         toggle.button.setBounds(dirt.removeFromTop(55).reduced(0, 7));
@@ -250,17 +278,23 @@ void PluginEditor::resized() {
     place(m_output, utility.removeFromRight(96));
     utility.reduce(12, 4);
 
-    auto left = utility.removeFromLeft(300);
+    auto left = utility.removeFromLeft(280);
     m_meterArea = left.removeFromTop(18);
     left.removeFromTop(20);
     m_presets.setBounds(left.removeFromTop(30));
 
     utility.removeFromLeft(20);
-    auto cabinet = utility.removeFromTop(38);
-    m_cabinet.button.setBounds(cabinet.removeFromLeft(96));
-    m_cabinetName.setBounds(cabinet);
-    utility.removeFromTop(8);
-    auto buttons = utility.removeFromTop(30);
+    place(m_microphonePosition, utility.removeFromRight(92).expanded(0, 4));
+    utility.removeFromRight(10);
+    auto recording = utility.removeFromTop(28);
+    m_cabinet.button.setBounds(recording.removeFromLeft(94));
+    m_cabinetModel.box.setBounds(recording.removeFromLeft(recording.getWidth() / 2 - 4));
+    recording.removeFromLeft(8);
+    m_microphone.box.setBounds(recording);
+    utility.removeFromTop(4);
+    m_cabinetName.setBounds(utility.removeFromTop(20));
+    utility.removeFromTop(4);
+    auto buttons = utility.removeFromTop(26);
     m_loadButton.setBounds(buttons.removeFromLeft((buttons.getWidth() - 8) / 2));
     buttons.removeFromLeft(8);
     m_builtInButton.setBounds(buttons);

@@ -26,7 +26,7 @@ juce::String describe(silverland::ImpulseResponseError error) {
 } // namespace
 
 CabinetSlot::CabinetSlot() {
-    useBuiltIn();
+    useBuiltIn({});
 }
 
 juce::Result CabinetSlot::read(const juce::File& file, silverland::ImpulseResponse& response) {
@@ -67,37 +67,56 @@ juce::Result CabinetSlot::read(const juce::File& file, silverland::ImpulseRespon
 
 juce::Result CabinetSlot::load(const juce::File& file) {
     Selection selection{
-        file, file.getLastModificationTime(), file.getFileNameWithoutExtension(), {}};
+        file, file.getLastModificationTime(), file.getFileNameWithoutExtension(), {}, {}};
     const auto result = read(file, selection.response);
     if (result.wasOk())
         select(std::move(selection));
     return result;
 }
 
-void CabinetSlot::restore(const juce::File& file) {
+void CabinetSlot::restore(const juce::File& file, const silverland::CabinetSettings& settings) {
+    if (file == juce::File()) {
+        useBuiltIn(settings);
+        return;
+    }
     {
         const juce::ScopedLock lock(m_selectionLock);
-        if (file == m_selection.file && file.getLastModificationTime() == m_selection.modified)
+        if (file == m_selection.file && file.getLastModificationTime() == m_selection.modified) {
+            follow(settings);
             return;
-    }
-
-    if (file == juce::File()) {
-        useBuiltIn();
-        return;
+        }
     }
 
     if (const auto result = load(file); result.failed())
         select({file, file.getLastModificationTime(),
                 file.getFileName() + " : " + result.getErrorMessage() +
                     juce::String::fromUTF8(" (baffle intégré utilisé)"),
-                silverland::makeBuiltInCabinet()});
+                silverland::makeCabinet(settings), settings});
 }
 
-void CabinetSlot::useBuiltIn() {
-    select({{},
-            juce::File().getLastModificationTime(),
-            juce::String::fromUTF8("Baffle intégré"),
-            silverland::makeBuiltInCabinet()});
+void CabinetSlot::useBuiltIn(const silverland::CabinetSettings& settings) {
+    const juce::ScopedLock lock(m_selectionLock);
+    if (m_selection.file == juce::File() && m_selection.builtIn == settings)
+        return;
+    keep({{},
+          juce::File().getLastModificationTime(),
+          juce::String::fromUTF8("Baffle intégré"),
+          silverland::makeCabinet(settings),
+          settings});
+}
+
+void CabinetSlot::follow(const silverland::CabinetSettings& settings) {
+    const juce::ScopedLock lock(m_selectionLock);
+    if (!m_selection.builtIn || *m_selection.builtIn == settings)
+        return;
+    m_selection.builtIn = settings;
+    m_selection.response = silverland::makeCabinet(settings);
+    deliver();
+}
+
+bool CabinetSlot::isBuiltIn() const {
+    const juce::ScopedLock lock(m_selectionLock);
+    return m_selection.builtIn.has_value();
 }
 
 juce::File CabinetSlot::file() const {
@@ -112,6 +131,10 @@ juce::String CabinetSlot::description() const {
 
 void CabinetSlot::select(Selection selection) {
     const juce::ScopedLock lock(m_selectionLock);
+    keep(std::move(selection));
+}
+
+void CabinetSlot::keep(Selection selection) {
     m_selection = std::move(selection);
     deliver();
 }

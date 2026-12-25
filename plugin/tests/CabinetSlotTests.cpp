@@ -108,7 +108,7 @@ TEST_CASE("switching the cabinet back on does not play old notes") {
 
 TEST_CASE("a cabinet sounds the same at every project sample rate") {
     // A 5 kHz tone through a cabinet recorded at 48 kHz.
-    const WavFile wav(silverland::makeBuiltInCabinet().samples);
+    const WavFile wav(silverland::makeCabinet().samples);
     const auto level = [&](double rate) {
         CabinetSlot cabinet;
         REQUIRE(cabinet.load(wav.file()).wasOk());
@@ -130,7 +130,7 @@ TEST_CASE("a cabinet sounds the same at every project sample rate") {
 }
 
 TEST_CASE("the sample rate of the project can change") {
-    const WavFile wav(silverland::makeBuiltInCabinet().samples);
+    const WavFile wav(silverland::makeCabinet().samples);
     CabinetSlot changed;
     REQUIRE(changed.load(wav.file()).wasOk());
     for (const double rate : {48000.0, 96000.0, 44100.0})
@@ -183,7 +183,7 @@ TEST_CASE("an unusable file is refused and the cabinet stays") {
 TEST_CASE("a missing file in a saved project is remembered, and used once it is back") {
     const juce::TemporaryFile place(".wav");
     CabinetSlot cabinet;
-    cabinet.restore(place.getFile());
+    cabinet.restore(place.getFile(), {});
     cabinet.prepare(sampleRate, blockSize, true);
 
     CHECK(cabinet.file() == place.getFile());
@@ -192,7 +192,7 @@ TEST_CASE("a missing file in a saved project is remembered, and used once it is 
 
     const WavFile wav(impulse());
     REQUIRE(wav.file().copyFileTo(place.getFile()));
-    cabinet.restore(place.getFile());
+    cabinet.restore(place.getFile(), {});
     CHECK_FALSE(cabinet.description().contains("introuvable"));
 }
 
@@ -208,7 +208,7 @@ TEST_CASE("restoring the cabinet in use does not disturb the sound") {
         run(*cabinet, input);
     }
 
-    restored.restore(wav.file());
+    restored.restore(wav.file(), {});
     CHECK(run(restored, input, true, true) == run(undisturbed, input, true, true));
 }
 

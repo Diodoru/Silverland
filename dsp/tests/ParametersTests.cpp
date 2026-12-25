@@ -26,6 +26,12 @@ TEST_CASE("parameter identifiers are the ones saved in projects") {
     CHECK(std::string(spec(Parameter::deep).id) == "deep");
     CHECK(std::string(spec(Parameter::dirtyPreamp).id) == "dirty_preamp");
     CHECK(std::string(spec(Parameter::dirtyPower).id) == "dirty_power");
+    CHECK(std::string(spec(Parameter::reverb).id) == "reverb");
+    CHECK(std::string(spec(Parameter::dwell).id) == "dwell");
+    CHECK(std::string(spec(Parameter::sag).id) == "sag");
+    CHECK(std::string(spec(Parameter::cabinetModel).id) == "cabinet_model");
+    CHECK(std::string(spec(Parameter::microphone).id) == "microphone");
+    CHECK(std::string(spec(Parameter::microphonePosition).id) == "mic_position");
 }
 
 TEST_CASE("the parameter table is consistent") {
@@ -34,6 +40,8 @@ TEST_CASE("the parameter table is consistent") {
         CHECK(ids.insert(parameter.id).second);
         CHECK(parameter.minimum < parameter.maximum);
         CHECK(parameter.sanitise(parameter.defaultValue) == parameter.defaultValue);
+        if (parameter.kind == ParameterSpec::Kind::choice)
+            CHECK(static_cast<float>(parameter.choices.size()) == parameter.maximum + 1);
     }
 }
 
@@ -44,7 +52,8 @@ TEST_CASE("the presets stay within the front panel") {
             CAPTURE(preset.name, i);
             const auto& parameter = parameterSpecs[Preset::firstParameter + i];
             CHECK(parameter.sanitise(preset.values[i]) == preset.values[i]);
-            CHECK((!parameter.isSwitch || preset.values[i] == 0.0f || preset.values[i] == 1.0f));
+            CHECK((parameter.kind != ParameterSpec::Kind::toggle || preset.values[i] == 0.0f ||
+                   preset.values[i] == 1.0f));
         }
     }
 }

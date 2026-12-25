@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <limits>
+#include <memory>
 #include <random>
 #include <thread>
 
@@ -25,7 +26,13 @@ struct Fixture {
     explicit Fixture(double rate = sampleRate) { plugin.prepareToPlay(rate, blockSize); }
 
     juce::ScopedJuceInitialiser_GUI juce;
-    PluginProcessor plugin;
+
+private:
+    // On the heap, as in a host: it is too large for the stack.
+    std::unique_ptr<PluginProcessor> m_owner = std::make_unique<PluginProcessor>();
+
+public:
+    PluginProcessor& plugin = *m_owner;
 };
 
 /// Plays, switches the cabinet, plays again, with blocks of the given lengths.
@@ -122,6 +129,10 @@ TEST_CASE("every control of the front panel reaches the sound") {
         CAPTURE(spec(parameter).id);
         const auto play = [&](float value) {
             Fixture fixture;
+            if (parameter == Parameter::dwell)
+                set(fixture.plugin, Parameter::reverb, 8.0f);
+            // The supply only gives way to an amplifier that works.
+            set(fixture.plugin, Parameter::inputTrim, parameter == Parameter::sag ? 12.0f : 0.0f);
             set(fixture.plugin, parameter, value);
             fixture.plugin.prepareToPlay(sampleRate, blockSize);
             return render(fixture.plugin, input);
@@ -130,6 +141,51 @@ TEST_CASE("every control of the front panel reaches the sound") {
         const auto highest = play(spec(parameter).maximum);
         CHECK(largestDifference(lowest, highest) > 0.05f * std::max(peak(lowest), peak(highest)));
     }
+}
+
+TEST_CASE("the built-in cabinet follows its settings, and a file takes over") {
+    Fixture fixture;
+    const auto input = pluck(9600);
+    const auto play = [&] {
+        fixture.plugin.prepareToPlay(sampleRate, blockSize);
+        return render(fixture.plugin, input);
+    };
+    const auto original = play();
+    set(fixture.plugin, Parameter::cabinetModel, 3.0f);
+    const auto other = play();
+    CHECK(largestDifference(original, other) > 0.05f * peak(original));
+
+    const WavFile wav(impulse());
+    REQUIRE(fixture.plugin.loadCabinet(wav.file()).wasOk());
+    CHECK_FALSE(fixture.plugin.cabinet().isBuiltIn());
+    const auto file = play();
+    set(fixture.plugin, Parameter::cabinetModel, 0.0f);
+    CHECK(largestDifference(play(), file) == 0.0f);
+
+    fixture.plugin.useBuiltInCabinet();
+    CHECK(largestDifference(play(), original) == 0.0f);
+}
+
+TEST_CASE("the cabinet changes while playing, without a restart and without a click") {
+    Fixture fixture;
+    render(fixture.plugin, pluck(4800));
+    set(fixture.plugin, Parameter::cabinetModel, 2.0f);
+    CHECK(fixture.plugin.cabinet().isBuiltIn());
+
+    // The message loop runs the timer of the plugin, as it would in a host.
+    juce::Timer::callAfterDelay(300,
+                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    const auto input = pluck(24000);
+    const auto changed = render(fixture.plugin, input);
+
+    Fixture reference;
+    set(reference.plugin, Parameter::cabinetModel, 2.0f);
+    reference.plugin.prepareToPlay(sampleRate, blockSize);
+    render(reference.plugin, pluck(4800));
+    const auto expected = render(reference.plugin, input);
+    CHECK(largestDifference({changed.begin() + 12000, changed.end()},
+                            {expected.begin() + 12000, expected.end()}) < 1.0e-4f);
 }
 
 TEST_CASE("a preset sets the front panel and the output, not the trim") {
@@ -255,6 +311,8 @@ TEST_CASE("processing does not allocate") {
         set(fixture.plugin, Parameter::cabinet, block % 20 < 10 ? 1.0f : 0.0f);
         set(fixture.plugin, Parameter::volume, static_cast<float>(block % 10));
         set(fixture.plugin, Parameter::dirtyPower, block % 6 < 3 ? 1.0f : 0.0f);
+        set(fixture.plugin, Parameter::reverb, block % 30 < 15 ? 6.0f : 0.0f);
+        set(fixture.plugin, Parameter::sag, static_cast<float>(block % 7));
         buffer.copyFrom(0, 0, pluck(blockSize).data(), blockSize);
 
         std::size_t allocations = 0;
@@ -332,10 +390,10 @@ TEST_CASE("a restored project renders like the original from the first sample") 
     juce::MemoryBlock state;
     original.plugin.getStateInformation(state);
 
-    PluginProcessor restored;
-    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    restored.prepareToPlay(sampleRate, blockSize);
-    CHECK(largestDifference(render(restored, input), expected) == 0.0f);
+    const auto restored = std::make_unique<PluginProcessor>();
+    restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restored->prepareToPlay(sampleRate, blockSize);
+    CHECK(largestDifference(render(*restored, input), expected) == 0.0f);
 }
 
 TEST_CASE("a foreign or damaged state is ignored") {

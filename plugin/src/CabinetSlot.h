@@ -1,11 +1,12 @@
 #pragma once
 
-#include "silverland/dsp/ImpulseResponse.h"
+#include "silverland/dsp/Cabinet.h"
 #include "silverland/dsp/SmoothedGain.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -26,9 +27,15 @@ public:
     /// For a saved project: a missing file falls back to the built-in cabinet, but stays
     /// remembered, so that saving the project again does not lose it. Does nothing if the file is
     /// already in use and unchanged: hosts restore the state on every undo.
-    void restore(const juce::File& file);
+    void restore(const juce::File& file, const silverland::CabinetSettings& settings);
 
-    void useBuiltIn();
+    void useBuiltIn(const silverland::CabinetSettings& settings);
+
+    /// Records the built-in cabinet again if its settings have changed. Does nothing while a file
+    /// is in use.
+    void follow(const silverland::CabinetSettings& settings);
+
+    [[nodiscard]] bool isBuiltIn() const;
 
     /// The chosen file, or an empty path for the built-in cabinet.
     [[nodiscard]] juce::File file() const;
@@ -54,6 +61,7 @@ private:
         juce::Time modified;
         juce::String description;
         silverland::ImpulseResponse response;
+        std::optional<silverland::CabinetSettings> builtIn; // empty when the file plays
     };
 
     struct Mailbox {
@@ -64,8 +72,9 @@ private:
     static juce::Result read(const juce::File& file, silverland::ImpulseResponse& response);
 
     void select(Selection selection);
-    void deliver(); // with m_selectionLock held
-    void collect(); // with m_mailboxLock held
+    void keep(Selection selection); // with m_selectionLock held
+    void deliver();                 // with m_selectionLock held
+    void collect();                 // with m_mailboxLock held
 
     juce::CriticalSection m_selectionLock; // never taken by the audio thread
     Selection m_selection;
