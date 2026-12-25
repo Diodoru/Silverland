@@ -166,7 +166,8 @@ TEST_CASE("a soft supply lets the attack through, gives way, then comes back") {
 
 TEST_CASE("the solver always arrives, however violent the signal") {
     PowerStage stage;
-    stage.prepare(rate);
+    stage.prepare(
+        GENERATE(88200.0, rate)); // the lower rate, for a host at 22 kHz, is the harder one
     stage.configure(GENERATE(820.0, 4700.0), GENERATE(10.0, 3000.0));
     stage.setSupplyResistance(GENERATE(0.0, 1500.0));
     auto network = jack();

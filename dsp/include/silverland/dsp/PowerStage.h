@@ -75,7 +75,7 @@ public:
     [[nodiscard]] double restingCurrent() const noexcept;
     [[nodiscard]] double supply() const noexcept { return m_supply; }
 
-    static constexpr int maximumIterations = 32;
+    static constexpr int maximumIterations = 64;
 
 private:
     struct Attempt {

@@ -244,8 +244,11 @@ double PowerStage::amplify(double input) noexcept SILVERLAND_NONBLOCKING {
     m_iterations = 0;
     while (std::abs(result.error) > tolerance && m_iterations < maximumIterations) {
         (result.error > 0.0 ? low : high) = volts;
+        // Newton's method can go round in circles between the bends of the curves. Past a number of
+        // steps that music does not reach, every other one halves the interval instead.
+        const bool isCircling = m_iterations >= 16 && m_iterations % 2 == 0;
         const double next = volts - result.error / result.slope;
-        volts = next > low && next < high ? next : (low + high) / 2;
+        volts = next > low && next < high && !isCircling ? next : (low + high) / 2;
         result = attempt(input, volts);
         ++m_iterations;
     }
