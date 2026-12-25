@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -12,6 +13,7 @@
 #include <numbers>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace silverland;
@@ -174,7 +176,9 @@ TEST_CASE("silence stays silent, and the amplifier falls silent after the last n
 }
 
 TEST_CASE("moving a knob or a switch does not click") {
-    // A click is a step larger than the wave has with either setting.
+    // A click is a step much larger than the wave has with either setting: twice to four times for
+    // those that were found. A volume that falls while the wave is at its top adds up to 0.4 by
+    // itself.
     const AmplifierControls after = GENERATE(
         AmplifierControls{.volume = 9.0f}, AmplifierControls{.treble = 10.0f},
         AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
@@ -191,13 +195,15 @@ TEST_CASE("moving a knob or a switch does not click") {
         amplifier.process(samples);
         return largestStep(std::span(samples).last(9600));
     };
+    // The input crosses zero at the first of these moments, and is at its highest at the second.
+    const std::size_t moment = GENERATE(14400, 14509);
     Amplifier amplifier;
     auto samples = sine(110.0, 0.05, 0.6, 48000.0);
     const std::span all(samples);
-    amplifier.process(all.first(14400));
+    amplifier.process(all.first(moment));
     amplifier.setControls(after);
-    amplifier.process(all.subspan(14400));
-    CHECK(largestStep(all.subspan(14000)) < 1.3f * std::max(settled({}), settled(after)));
+    amplifier.process(all.subspan(moment));
+    CHECK(largestStep(all.subspan(14000)) < 1.5f * std::max(settled({}), settled(after)));
 }
 
 TEST_CASE("a switch does not thump in the silence after a loud note") {
@@ -308,8 +314,20 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
     std::vector<float> samples(256);
     for (int block = 0; block < 400; ++block) {
         const auto toggle = [&] { return knob(random) > 5.0f; };
-        amplifier.setControls({knob(random), knob(random), knob(random), knob(random), knob(random),
-                               knob(random), toggle(), toggle(), toggle(), toggle(), toggle()});
+        amplifier.setControls({.volume = knob(random),
+                               .treble = knob(random),
+                               .middle = knob(random),
+                               .bass = knob(random),
+                               .presence = knob(random),
+                               .master = knob(random),
+                               .bright = toggle(),
+                               .midBoost = toggle(),
+                               .deep = toggle(),
+                               .dirtyPreamp = toggle(),
+                               .dirtyPower = toggle(),
+                               .reverb = knob(random),
+                               .dwell = knob(random),
+                               .sag = knob(random)});
         const float level =
             block % 3 == 0 ? 4.0f : 0.1f; // up to 17 V, with the trim at its highest
         for (float& sample : samples)
@@ -334,28 +352,67 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
 
 TEST_CASE("a value that is not a number shows at the output, where the guard waits for it") {
     Amplifier amplifier;
+    amplifier.setControls({.reverb = 7.0f, .sag = 8.0f});
+    amplifier.reset();
     std::vector<float> samples(64, 0.0f);
     samples[10] = std::numeric_limits<float>::quiet_NaN();
     amplifier.process(samples);
     CHECK(std::isnan(samples.back()));
 
+    // Long enough for whatever would be left in the springs to come out.
     amplifier.reset();
-    std::ranges::fill(samples, 0.0f);
+    samples.assign(9600, 0.0f);
     amplifier.process(samples);
     CHECK(std::ranges::all_of(samples, [](float x) { return std::abs(x) < 1.0e-9f; }));
 }
 
 TEST_CASE("after a reset the amplifier starts again exactly as new") {
+    const AmplifierControls controls{.reverb = 7.0f, .sag = 10.0f};
     const auto owner = std::make_unique<Amplifier>();
     Amplifier& used = *owner;
-    auto loud = sine(110.0, 2.0, 0.2, 48000.0);
+    used.setControls(controls);
+    used.reset();
+    auto loud = sine(400.0, 2.0, 0.4, 48000.0);
     used.process(loud);
+    CHECK(used.powerStage().supply() < 380.0);
     used.reset();
 
     Amplifier fresh;
-    auto a = sine(220.0, 0.1, 0.1, 48000.0);
+    fresh.setControls(controls);
+    fresh.reset();
+    auto a = sine(220.0, 0.1, 0.3, 48000.0);
     auto b = a;
     used.process(a);
     fresh.process(b);
     CHECK(a == b);
+}
+
+// The sound that the user approved on 2026-12-25 (docs/listening/journal.md). If this fails, the
+// voicing has moved: put it back, or have the change listened to, and write both down.
+TEST_CASE("the approved sound has not moved") {
+    // Small-signal gain from the jack to the loudspeaker, in dB.
+    for (const auto& [frequency, expected] : {std::pair{90.0, 51.20},
+                                              {400.0, 45.58},
+                                              {1000.0, 47.53},
+                                              {4000.0, 57.24},
+                                              {9000.0, 56.78}}) {
+        CAPTURE(frequency);
+        CHECK_THAT(gain({}, frequency), WithinAbs(expected, 0.05));
+    }
+    // First harmonics of a firm note, in dB above 1 V: the shape of the saturation.
+    const auto shape = [](const AmplifierControls& controls, std::array<double, 4> expected) {
+        const auto h = harmonics(controls, 220.0, 0.2);
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            CAPTURE(i + 1);
+            CHECK_THAT(20 * std::log10(h[i + 1]), WithinAbs(expected[i], 0.1));
+        }
+    };
+    shape({}, {30.22, -0.21, 9.60, -0.47});
+    shape({.volume = 6.5f,
+           .middle = 6.5f,
+           .bass = 4.5f,
+           .presence = 3.5f,
+           .master = 7.0f,
+           .dirtyPreamp = true},
+          {29.83, 5.30, 14.75, -4.25});
 }

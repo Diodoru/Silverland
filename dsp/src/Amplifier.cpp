@@ -21,13 +21,16 @@ constexpr double controlSeconds = 0.02;
 constexpr double settledDistance = 1.0e-5;
 
 // The reverb of the AB763: a 500 pF capacitor keeps the lows out of the springs, a 12AT7 drives
-// them and saturates near 9 V, another triode brings their signal back through 470 kohm.
+// them and saturates near 9 V, another triode brings their signal back through 3 nF and 470 kohm.
+// The lows are cut twice, or the tail would rumble under the low strings.
 constexpr double sendHertz = 318.0;
+constexpr double returnHertz = 385.0;
 constexpr double driverVolts = 9.0;
+constexpr double sendFadeSeconds = 0.05;
 constexpr double returnOhms = 470.0e3;
 /// The recovery stage and the losses of the tank, together. Chosen so that the reverb is as loud as
 /// the guitar near 8.
-constexpr double recoveryGain = 0.45;
+constexpr double recoveryGain = 0.5;
 
 /// A potentiometer whose resistance at mid course is `middle` of the total.
 double audioTaper(double position, double middle) noexcept SILVERLAND_NONBLOCKING {
@@ -66,6 +69,8 @@ void Amplifier::prepare(double sampleRate) {
     m_power.prepare(m_sampleRate);
     m_tank.prepare(sampleRate);
     m_sendCoefficient = 1 - std::exp(-2 * std::numbers::pi * sendHertz / sampleRate);
+    m_fadeCoefficient = 1 - std::exp(-1 / (sendFadeSeconds * sampleRate));
+    m_returnCoefficient = 1 - std::exp(-2 * std::numbers::pi * returnHertz / sampleRate);
     reset();
 }
 
@@ -82,6 +87,7 @@ void Amplifier::reset() noexcept SILVERLAND_NONBLOCKING {
     m_nodes = {};
     m_tank.reset();
     m_sendLows = 0.0;
+    m_returnLows = 0.0;
     m_sendSum = 0.0;
     m_returnVolts = 0.0;
     m_returnStep = 0.0;
@@ -89,6 +95,7 @@ void Amplifier::reset() noexcept SILVERLAND_NONBLOCKING {
     m_positions = m_targets;
     m_samplesToNextControl = 0;
     configure();
+    m_sendFade = 1.0; // nothing is playing yet, and the first note deserves its reverb
 }
 
 void Amplifier::setControls(const AmplifierControls& controls) noexcept SILVERLAND_NONBLOCKING {
@@ -206,15 +213,21 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
                       switched(3000.0, 10.0, position.presence));
     m_power.setSupplyResistance(1500.0 * position.sag);
 
-    m_dwellGain = 3 * audioTaper(position.dwell, 0.2);
-    m_reverbGain = recoveryGain * audioTaper(position.reverb, 0.2);
+    // Dwell is about the density of the reverb: half of the level that it adds is taken back.
+    const double dwell = std::pow(4.0, 2 * position.dwell - 1);
+    m_dwellGain = 0.6 * dwell;
+    m_reverbGain = recoveryGain * audioTaper(position.reverb, 0.2) / std::sqrt(dwell);
     // At zero the springs are not computed. They are emptied first, or turning the knob back up
     // would play what they held.
     const bool isOn = position.reverb > 0.0;
     if (m_reverbIsOn && !isOn) {
         m_tank.reset();
         m_sendLows = 0.0;
+        m_returnLows = 0.0;
     }
+    // Opened in the middle of a note, the springs must not be struck by it.
+    if (isOn && !m_reverbIsOn)
+        m_sendFade = 0.0;
     m_reverbIsOn = isOn;
 }
 
@@ -235,8 +248,12 @@ double Amplifier::reverbReturn(double plate) noexcept SILVERLAND_NONBLOCKING {
     if (!m_reverbIsOn)
         return 0.0;
     m_sendLows += m_sendCoefficient * (plate - m_sendLows);
-    const double driven = driverVolts * std::tanh(m_dwellGain * (plate - m_sendLows) / driverVolts);
-    return m_reverbGain * static_cast<double>(m_tank.process(static_cast<float>(driven)));
+    m_sendFade += m_fadeCoefficient * (1 - m_sendFade);
+    const double driven =
+        driverVolts * std::tanh(m_dwellGain * m_sendFade * (plate - m_sendLows) / driverVolts);
+    const auto springs = static_cast<double>(m_tank.process(static_cast<float>(driven)));
+    m_returnLows += m_returnCoefficient * (springs - m_returnLows);
+    return m_reverbGain * (springs - m_returnLows);
 }
 
 void Amplifier::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING {

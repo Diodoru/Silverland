@@ -23,6 +23,10 @@ inline constexpr double maximumImpulseResponseSeconds = 0.5;
 /// The response is left untouched when an error is returned.
 [[nodiscard]] ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response);
 
+/// Root mean square gain between two frequencies, evenly spaced on a logarithmic scale, as the
+/// energy of a guitar roughly is.
+[[nodiscard]] double averageGain(const ImpulseResponse& response, double lowest, double highest);
+
 /// The same loudspeaker at another sample rate: same gain at every frequency both rates can carry.
 [[nodiscard]] ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate);
 

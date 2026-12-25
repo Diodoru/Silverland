@@ -39,6 +39,8 @@ TEST_CASE("every built-in cabinet has the outline of a guitar speaker") {
         CHECK(decibelsAt(cabinet, 2500.0) > decibelsAt(cabinet, 500.0));
     // Even the brightest: a condenser in front of the centre of a small cone.
     CHECK(decibelsAt(cabinet, 10000.0) < decibelsAt(cabinet, 1000.0) - 10.0);
+    CHECK(std::abs(20 * std::log10(averageGain(cabinet, 300.0, 5000.0) /
+                                   averageGain(makeCabinet(), 300.0, 5000.0))) < 0.1);
     // Nothing is left of the sound where the response is cut.
     CHECK(std::abs(cabinet.samples.back()) < 1.0e-4f);
 }

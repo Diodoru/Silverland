@@ -30,7 +30,7 @@ inline constexpr std::array<Preset, 7> presets{{
     {"Cranked", -6.0f, {8.5f, 5.0f, 6.0f, 5.0f, 3.0f, 10.0f, 0, 0, 0, 0, 0, 0, 5.0f, 0}},
     {"Lead", -7.0f, {7.0f, 4.5f, 6.0f, 4.0f, 3.0f, 5.5f, 0, 1, 0, 1, 1, 0, 5.0f, 0}},
     {"Clean + reverb", 4.0f, {3.0f, 5.5f, 5.0f, 5.0f, 3.0f, 8.0f, 0, 0, 1, 0, 0, 4.0f, 5.0f, 0}},
-    {"Blues souple", -0.5f, {6.0f, 5.0f, 6.0f, 5.0f, 3.0f, 8.0f, 0, 0, 0, 0, 0, 3.0f, 5.0f, 5.0f}},
+    {"Blues souple", 0.0f, {6.5f, 5.0f, 6.0f, 5.0f, 3.0f, 8.0f, 0, 0, 0, 0, 0, 3.0f, 5.0f, 8.0f}},
 }};
 
 } // namespace silverland

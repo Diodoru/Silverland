@@ -176,9 +176,7 @@ Filters filtersOf(CabinetModel model) {
     return open1x12();
 }
 
-} // namespace
-
-ImpulseResponse makeCabinet(const CabinetSettings& settings) {
+ImpulseResponse draw(const CabinetSettings& settings) {
     Filters filters = filtersOf(settings.model);
     for (const Biquad& filter : microphoneFilters(settings.microphone))
         filters.push_back(filter);
@@ -210,6 +208,24 @@ ImpulseResponse makeCabinet(const CabinetSettings& settings) {
 
     [[maybe_unused]] const auto error = conditionImpulseResponse(response);
     return response;
+}
+
+/// Where a guitar sounds loud to the ear.
+double loudnessOf(const ImpulseResponse& cabinet) {
+    return averageGain(cabinet, 300.0, 5000.0);
+}
+
+} // namespace
+
+ImpulseResponse makeCabinet(const CabinetSettings& settings) {
+    ImpulseResponse cabinet = draw(settings);
+    if (settings == CabinetSettings{})
+        return cabinet;
+    // As loud as the default one. Otherwise the brightest would always seem the best.
+    const double scale = loudnessOf(draw({})) / loudnessOf(cabinet);
+    for (float& sample : cabinet.samples)
+        sample = static_cast<float>(static_cast<double>(sample) * scale);
+    return cabinet;
 }
 
 } // namespace silverland

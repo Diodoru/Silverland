@@ -17,7 +17,7 @@ constexpr float dispersion = 0.62f;
 constexpr std::array<double, 4> thereSeconds{0.0331, 0.0367, 0.0397, 0.0433};
 constexpr std::array<double, 4> backSeconds{0.0173, 0.0229, 0.0293, 0.0347};
 /// What is left of the amplitude after a round trip.
-constexpr float roundTripGain = 0.85f;
+constexpr float roundTripGain = 0.89f;
 /// The highs die first.
 constexpr double dampingHertz = 3200.0;
 /// The transducers pick up the springs with opposite signs, so that they do not add up at first.
@@ -35,7 +35,7 @@ void SpringTank::prepare(double sampleRate) {
     const double stretch = sampleRate / (2 * transitionHertz);
     m_stretch =
         std::clamp<std::size_t>(static_cast<std::size_t>(stretch - 0.2), 1, longestStretch - 1);
-    const double rest = stretch - static_cast<double>(m_stretch);
+    const double rest = std::max(stretch - static_cast<double>(m_stretch), 0.0);
     m_fraction = static_cast<float>((1 - rest) / (1 + rest));
 
     const auto size = [&](Way& way, const std::array<double, springCount>& seconds) {

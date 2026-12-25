@@ -100,6 +100,10 @@ private:
     bool m_reverbIsOn = false;
     double m_sendCoefficient = 0.0;
     double m_sendLows = 0.0;
+    double m_fadeCoefficient = 0.0;
+    double m_sendFade = 1.0;
+    double m_returnCoefficient = 0.0;
+    double m_returnLows = 0.0;
     double m_sendSum = 0.0;
     double m_returnVolts = 0.0;
     double m_returnStep = 0.0;

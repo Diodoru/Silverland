@@ -87,8 +87,8 @@ TEST_CASE("the springs ring for a few seconds, the highs less than the lows, at 
     const double rate = GENERATE(44100.0, 48000.0, 96000.0);
     CAPTURE(rate);
     const auto response = impulseResponse(rate, 1.8);
-    CHECK_THAT(decay(response, 500.0, rate), WithinRel(2.6, 0.2));
-    CHECK_THAT(decay(response, 3000.0, rate), WithinRel(1.7, 0.25));
+    CHECK_THAT(decay(response, 500.0, rate), WithinRel(3.6, 0.2));
+    CHECK_THAT(decay(response, 3000.0, rate), WithinRel(2.2, 0.25));
 
     // An impulse of one sample holds less energy at a higher rate: count it back.
     const double level =
@@ -117,7 +117,7 @@ TEST_CASE("almost nothing comes out above the transition of the springs") {
 }
 
 TEST_CASE("the springs never run away, and a reset empties them") {
-    const double rate = GENERATE(44100.0, 192000.0);
+    const double rate = GENERATE(8000.0, 44100.0, 192000.0);
     SpringTank tank;
     tank.prepare(rate);
     std::minstd_rand random(3);

@@ -26,22 +26,6 @@ double gainAt(const std::vector<float>& samples, double radiansPerSample) {
     return std::abs(sum);
 }
 
-/// Root mean square gain over what a guitar speaker reproduces. The frequencies are spaced evenly
-/// on a logarithmic scale, as the energy of a guitar roughly is.
-double guitarBandGain(const std::vector<float>& samples, double sampleRate) {
-    constexpr double lowest = 80.0;
-    constexpr double highest = 5000.0;
-    constexpr int count = 64;
-
-    double sum = 0.0;
-    for (int i = 0; i < count; ++i) {
-        const double frequency = lowest * std::pow(highest / lowest, i / (count - 1.0));
-        const double gain = gainAt(samples, 2 * std::numbers::pi * frequency / sampleRate);
-        sum += gain * gain;
-    }
-    return std::sqrt(sum / count);
-}
-
 /// Blackman-Harris window over -1 to 1.
 double window(double position) {
     const double angle = std::numbers::pi * position;
@@ -66,6 +50,18 @@ void cutTo(std::vector<float>& samples, std::size_t length, std::size_t fadeLeng
 
 } // namespace
 
+double averageGain(const ImpulseResponse& response, double lowest, double highest) {
+    constexpr int count = 64;
+    double sum = 0.0;
+    for (int i = 0; i < count; ++i) {
+        const double frequency = lowest * std::pow(highest / lowest, i / (count - 1.0));
+        const double gain =
+            gainAt(response.samples, 2 * std::numbers::pi * frequency / response.sampleRate);
+        sum += gain * gain;
+    }
+    return std::sqrt(sum / count);
+}
+
 ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response) {
     if (!(response.sampleRate >= lowestSampleRate && response.sampleRate <= highestSampleRate))
         return ImpulseResponseError::badSampleRate;
@@ -74,17 +70,19 @@ ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response) {
     if (!std::ranges::all_of(response.samples, [](float sample) { return std::isfinite(sample); }))
         return ImpulseResponseError::notFinite;
 
-    std::vector<float> samples = response.samples;
-    cutTo(samples, static_cast<std::size_t>(maximumImpulseResponseSeconds * response.sampleRate),
+    ImpulseResponse result = response;
+    cutTo(result.samples,
+          static_cast<std::size_t>(maximumImpulseResponseSeconds * response.sampleRate),
           static_cast<std::size_t>(cutFadeSeconds * response.sampleRate));
 
-    const double gain = guitarBandGain(samples, response.sampleRate);
+    // What a guitar speaker reproduces.
+    const double gain = averageGain(result, 80.0, 5000.0);
     if (gain < 1.0e-6)
         return ImpulseResponseError::silent;
-    for (float& sample : samples)
+    for (float& sample : result.samples)
         sample = static_cast<float>(static_cast<double>(sample) / gain);
 
-    response.samples = std::move(samples);
+    response = std::move(result);
     return ImpulseResponseError::none;
 }
 

@@ -218,7 +218,7 @@ void PluginProcessor::processMono(std::span<float> samples) noexcept {
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
-    // The springs ring for some 3 seconds. The host must not cut them at the end of a render.
+    // The springs ring for some 4 seconds. The host must not cut them at the end of a render.
     return silverland::maximumImpulseResponseSeconds + 4.0;
 }
 

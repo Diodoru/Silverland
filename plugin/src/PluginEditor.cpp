@@ -50,14 +50,17 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     add(m_ampKnobs[3], Parameter::bass,
         "Graves. Baisse-les quand tu montes le Volume, pour rester ferme.");
     add(m_ampKnobs[4], Parameter::reverb,
-        "Reverb à ressorts. À zéro, elle est coupée. Discrète vers 3, immense vers 8.");
+        "Reverb à ressorts, coupée à zéro. Discrète vers 3, immense vers 8. Avec Dirty Pre, monte "
+        "de 3 de plus.");
     add(m_ampKnobs[5], Parameter::dwell,
-        "Force envoyée dans les ressorts. Bas : reverb claire. Haut : dense et un peu saturée.");
+        "Force envoyée dans les ressorts. Bas : reverb claire. Haut : plus forte, dense, un peu "
+        "saturée.");
     add(m_ampKnobs[6], Parameter::presence, "Présence : mordant de l'étage de puissance.");
     add(m_ampKnobs[7], Parameter::master,
         "Niveau envoyé aux lampes de puissance. Haut : elles saturent aussi.");
     add(m_ampKnobs[8], Parameter::sag,
-        "Souplesse : l'ampli s'affaisse un peu sur l'attaque, puis remonte. À zéro, il est ferme.");
+        "Souplesse : l'attaque reste, le corps de la note recule un peu. Agit quand l'ampli "
+        "travaille.");
     for (Knob& knob : m_ampKnobs)
         knob.slider.getProperties().set(AmpLookAndFeel::scaleProperty, true);
 
@@ -80,8 +83,8 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     add(m_microphone, Parameter::microphone,
         "Dynamique : direct et mordant. Ruban : rond et sombre. Statique : ouvert et détaillé.");
     add(m_microphonePosition, Parameter::microphonePosition,
-        "Place du micro. 0 : au centre du haut-parleur, brillant. 10 : au bord, doux.");
-    m_microphonePosition.label.setText("MICRO", juce::dontSendNotification);
+        "0 : au centre du haut-parleur, brillant. 10 : au bord, doux.");
+    m_microphonePosition.label.setText("PLACE MICRO", juce::dontSendNotification);
 
     m_presets.setTextWhenNothingSelected(juce::String::fromUTF8("Réglages de départ..."));
     for (const auto& preset : silverland::presets)
@@ -190,10 +193,10 @@ void PluginEditor::timerCallback() {
 
     m_cabinetName.setText(m_processor.cabinet().description(), juce::dontSendNotification);
     // A file already holds its own speaker and microphone.
-    const bool isBuiltIn = m_processor.cabinet().isBuiltIn();
-    m_cabinetModel.box.setEnabled(isBuiltIn);
-    m_microphone.box.setEnabled(isBuiltIn);
-    m_microphonePosition.slider.setEnabled(isBuiltIn);
+    const bool isHeard = m_cabinet.button.getToggleState() && m_processor.cabinet().isBuiltIn();
+    m_cabinetModel.box.setEnabled(isHeard);
+    m_microphone.box.setEnabled(isHeard);
+    m_microphonePosition.slider.setEnabled(isHeard);
 }
 
 void PluginEditor::mouseDown(const juce::MouseEvent& event) {

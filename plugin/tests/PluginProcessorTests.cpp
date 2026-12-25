@@ -166,7 +166,7 @@ TEST_CASE("the built-in cabinet follows its settings, and a file takes over") {
     CHECK(largestDifference(play(), original) == 0.0f);
 }
 
-TEST_CASE("the cabinet changes while playing, without a restart and without a click") {
+TEST_CASE("the cabinet changes while playing, without a restart") {
     Fixture fixture;
     render(fixture.plugin, pluck(4800));
     set(fixture.plugin, Parameter::cabinetModel, 2.0f);
@@ -311,7 +311,7 @@ TEST_CASE("processing does not allocate") {
         set(fixture.plugin, Parameter::cabinet, block % 20 < 10 ? 1.0f : 0.0f);
         set(fixture.plugin, Parameter::volume, static_cast<float>(block % 10));
         set(fixture.plugin, Parameter::dirtyPower, block % 6 < 3 ? 1.0f : 0.0f);
-        set(fixture.plugin, Parameter::reverb, block % 30 < 15 ? 6.0f : 0.0f);
+        set(fixture.plugin, Parameter::reverb, block % 100 < 50 ? 6.0f : 0.0f);
         set(fixture.plugin, Parameter::sag, static_cast<float>(block % 7));
         buffer.copyFrom(0, 0, pluck(blockSize).data(), blockSize);
 
