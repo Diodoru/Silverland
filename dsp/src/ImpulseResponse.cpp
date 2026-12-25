@@ -4,7 +4,6 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <initializer_list>
 #include <numbers>
 #include <utility>
 
@@ -65,52 +64,6 @@ void cutTo(std::vector<float>& samples, std::size_t length, std::size_t fadeLeng
         samples[length - 1 - i] *= static_cast<float>(i) / static_cast<float>(fadeLength);
 }
 
-/// Second-order filters from the Audio EQ Cookbook (R. Bristow-Johnson).
-class Biquad {
-public:
-    static Biquad highPass(double sampleRate, double frequency, double q) {
-        const Angle a(sampleRate, frequency, q);
-        return {(1 + a.cosine) / 2, -(1 + a.cosine), (1 + a.cosine) / 2,
-                1 + a.alpha,        -2 * a.cosine,   1 - a.alpha};
-    }
-
-    static Biquad lowPass(double sampleRate, double frequency, double q) {
-        const Angle a(sampleRate, frequency, q);
-        return {(1 - a.cosine) / 2, 1 - a.cosine,  (1 - a.cosine) / 2,
-                1 + a.alpha,        -2 * a.cosine, 1 - a.alpha};
-    }
-
-    static Biquad peak(double sampleRate, double frequency, double q, double decibels) {
-        const Angle a(sampleRate, frequency, q);
-        const double gain = std::pow(10.0, decibels / 40.0);
-        return {1 + a.alpha * gain, -2 * a.cosine, 1 - a.alpha * gain,
-                1 + a.alpha / gain, -2 * a.cosine, 1 - a.alpha / gain};
-    }
-
-    double process(double input) {
-        const double output = m_b0 * input + m_state1;
-        m_state1 = m_b1 * input - m_a1 * output + m_state2;
-        m_state2 = m_b2 * input - m_a2 * output;
-        return output;
-    }
-
-private:
-    struct Angle {
-        Angle(double sampleRate, double frequency, double q)
-            : cosine(std::cos(2 * std::numbers::pi * frequency / sampleRate)),
-              alpha(std::sin(2 * std::numbers::pi * frequency / sampleRate) / (2 * q)) {}
-        double cosine;
-        double alpha;
-    };
-
-    Biquad(double b0, double b1, double b2, double a0, double a1, double a2)
-        : m_b0(b0 / a0), m_b1(b1 / a0), m_b2(b2 / a0), m_a1(a1 / a0), m_a2(a2 / a0) {}
-
-    double m_b0, m_b1, m_b2, m_a1, m_a2;
-    double m_state1 = 0.0;
-    double m_state2 = 0.0;
-};
-
 } // namespace
 
 ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response) {
@@ -167,51 +120,6 @@ ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate) {
     }
 
     return result;
-}
-
-ImpulseResponse makeBuiltInCabinet() {
-    constexpr double sampleRate = 48000.0;
-    constexpr double lengthSeconds = 0.06;
-
-    ImpulseResponse response;
-    response.sampleRate = sampleRate;
-    response.samples.resize(static_cast<std::size_t>(lengthSeconds * sampleRate));
-
-    const auto peak = [](double frequency, double q, double decibels) {
-        return Biquad::peak(sampleRate, frequency, q, decibels);
-    };
-    std::initializer_list<Biquad> design{
-        // The open back lets the lows go round; the close microphone gives some of them back.
-        Biquad::highPass(sampleRate, 75.0, 0.8),
-        peak(115.0, 1.2, 4.0),
-        peak(230.0, 2.0, 1.5),
-        peak(420.0, 1.1, -3.5),
-        peak(780.0, 3.0, 1.5),
-        // The paper cone stops moving as one piece, and rings at frequencies of its own.
-        peak(1150.0, 4.0, -2.0),
-        peak(1600.0, 3.0, 2.0),
-        peak(2050.0, 5.0, -2.0),
-        peak(2650.0, 2.0, 5.0),
-        peak(3300.0, 5.0, -2.5),
-        peak(3900.0, 4.0, 4.0),
-        peak(4700.0, 6.0, -3.5),
-        // Then it goes silent, steeply.
-        Biquad::lowPass(sampleRate, 5000.0, 1.1),
-        Biquad::lowPass(sampleRate, 5600.0, 0.6),
-        peak(6600.0, 5.0, -6.0),
-        peak(8200.0, 4.0, 4.0),
-    };
-    std::vector<Biquad> filters(design);
-
-    for (std::size_t i = 0; i < response.samples.size(); ++i) {
-        double value = i == 0 ? 1.0 : 0.0;
-        for (Biquad& filter : filters)
-            value = filter.process(value);
-        response.samples[i] = static_cast<float>(value);
-    }
-
-    [[maybe_unused]] const auto error = conditionImpulseResponse(response);
-    return response;
 }
 
 } // namespace silverland

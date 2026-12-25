@@ -1,5 +1,7 @@
 #include "silverland/dsp/ImpulseResponse.h"
 
+#include "silverland/dsp/Cabinet.h"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -26,18 +28,10 @@ double decibelsAt(const ImpulseResponse& response, double frequency) {
 
 } // namespace
 
-TEST_CASE("the built-in cabinet has the outline of a guitar speaker") {
-    const auto cabinet = makeBuiltInCabinet();
-
-    CHECK(decibelsAt(cabinet, 30.0) < decibelsAt(cabinet, 200.0) - 10.0);
-    CHECK(decibelsAt(cabinet, 2500.0) > decibelsAt(cabinet, 450.0));
-    CHECK(decibelsAt(cabinet, 10000.0) < decibelsAt(cabinet, 1000.0) - 15.0);
-}
-
 // The interpolation should start just before the first sample. That part is cut rather than
 // delaying the sound, which costs up to 0.12 dB at 10 kHz, where a guitar speaker is almost silent.
 TEST_CASE("resampling a cabinet keeps its sound") {
-    const auto original = resampled(makeBuiltInCabinet(), GENERATE(44100.0, 48000.0, 96000.0));
+    const auto original = resampled(makeCabinet(), GENERATE(44100.0, 48000.0, 96000.0));
     const auto other = resampled(original, GENERATE(44100.0, 48000.0, 96000.0));
 
     for (const double frequency : {80.0, 200.0, 1000.0, 3000.0, 5000.0, 8000.0, 10000.0}) {
@@ -47,12 +41,12 @@ TEST_CASE("resampling a cabinet keeps its sound") {
 }
 
 TEST_CASE("resampling to the same rate changes nothing") {
-    const auto cabinet = makeBuiltInCabinet();
+    const auto cabinet = makeCabinet();
     CHECK(resampled(cabinet, cabinet.sampleRate).samples == cabinet.samples);
 }
 
 TEST_CASE("cabinets are brought to an average gain of 0 dB, whatever the level of the file") {
-    auto response = makeBuiltInCabinet();
+    auto response = makeCabinet();
     for (float& sample : response.samples)
         sample *= 0.01f;
     REQUIRE(conditionImpulseResponse(response) == ImpulseResponseError::none);

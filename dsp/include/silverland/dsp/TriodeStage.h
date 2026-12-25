@@ -45,12 +45,15 @@ public:
     [[nodiscard]] double restingBias() const noexcept { return m_restingCathode; }
     [[nodiscard]] double restingCurrent() const noexcept { return m_restingCurrent; }
 
-    /// Drives the grid through `network`, itself driven by `source`. Returns the plate voltage.
+    /// Drives the grid through `network`, itself driven by `source`. `injected` is a current that
+    /// comes to the grid from elsewhere. Returns the plate voltage.
     template <typename Network>
-    double process(Network& network, double source) noexcept SILVERLAND_NONBLOCKING {
-        const double open = network.memory() + network.direct() * source;
+    double process(Network& network, double source,
+                   double injected = 0.0) noexcept SILVERLAND_NONBLOCKING {
+        const double open =
+            network.memory() + network.direct() * source + network.resistance() * injected;
         const double load = gridCurrent(open, network.resistance());
-        network.advance(source, load);
+        network.advance(source, load - injected);
         m_grid = open - network.resistance() * load;
         return amplify(m_grid);
     }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numbers>
 
 namespace silverland {
 
@@ -18,6 +19,15 @@ constexpr double cathodeFarads = 25.0e-6;
 constexpr int samplesPerControl = 4;
 constexpr double controlSeconds = 0.02;
 constexpr double settledDistance = 1.0e-5;
+
+// The reverb of the AB763: a 500 pF capacitor keeps the lows out of the springs, a 12AT7 drives
+// them and saturates near 9 V, another triode brings their signal back through 470 kohm.
+constexpr double sendHertz = 318.0;
+constexpr double driverVolts = 9.0;
+constexpr double returnOhms = 470.0e3;
+/// The recovery stage and the losses of the tank, together. Chosen so that the reverb is as loud as
+/// the guitar near 8.
+constexpr double recoveryGain = 0.45;
 
 /// A potentiometer whose resistance at mid course is `middle` of the total.
 double audioTaper(double position, double middle) noexcept SILVERLAND_NONBLOCKING {
@@ -46,7 +56,7 @@ Amplifier::Amplifier()
     prepare(m_sampleRate);
 }
 
-void Amplifier::prepare(double sampleRate) noexcept {
+void Amplifier::prepare(double sampleRate) {
     m_sampleRate = sampleRate * Oversampler::factor;
     m_controlCoefficient = 1 - std::exp(-samplesPerControl / (controlSeconds * sampleRate));
 
@@ -54,6 +64,8 @@ void Amplifier::prepare(double sampleRate) noexcept {
     m_second.prepare(m_sampleRate);
     m_third.prepare(m_sampleRate);
     m_power.prepare(m_sampleRate);
+    m_tank.prepare(sampleRate);
+    m_sendCoefficient = 1 - std::exp(-2 * std::numbers::pi * sendHertz / sampleRate);
     reset();
 }
 
@@ -68,6 +80,11 @@ void Amplifier::reset() noexcept SILVERLAND_NONBLOCKING {
     m_masterNetwork.reset();
     m_power.reset();
     m_nodes = {};
+    m_tank.reset();
+    m_sendLows = 0.0;
+    m_sendSum = 0.0;
+    m_returnVolts = 0.0;
+    m_returnStep = 0.0;
 
     m_positions = m_targets;
     m_samplesToNextControl = 0;
@@ -83,7 +100,8 @@ void Amplifier::setControls(const AmplifierControls& controls) noexcept SILVERLA
         Positions{knob(controls.volume), knob(controls.treble), knob(controls.middle),
                   knob(controls.bass), knob(controls.presence), knob(controls.master),
                   toggle(controls.bright), toggle(controls.midBoost), toggle(controls.deep),
-                  toggle(controls.dirtyPreamp), toggle(controls.dirtyPower)});
+                  toggle(controls.dirtyPreamp), toggle(controls.dirtyPower), knob(controls.reverb),
+                  knob(controls.dwell), knob(controls.sag)});
 }
 
 void Amplifier::moveControls() noexcept SILVERLAND_NONBLOCKING {
@@ -186,16 +204,39 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
     }
     m_power.configure(switched(820.0, 4700.0, position.dirtyPower),
                       switched(3000.0, 10.0, position.presence));
+    m_power.setSupplyResistance(1500.0 * position.sag);
+
+    m_dwellGain = 3 * audioTaper(position.dwell, 0.2);
+    m_reverbGain = recoveryGain * audioTaper(position.reverb, 0.2);
+    // At zero the springs are not computed. They are emptied first, or turning the knob back up
+    // would play what they held.
+    const bool isOn = position.reverb > 0.0;
+    if (m_reverbIsOn && !isOn) {
+        m_tank.reset();
+        m_sendLows = 0.0;
+    }
+    m_reverbIsOn = isOn;
 }
 
 double Amplifier::processVolts(double guitar) noexcept SILVERLAND_NONBLOCKING {
     const double plate1 = m_first.process(m_input, guitar);
     const double plate2 = m_second.process(m_toneStack, plate1);
-    const double plate3 = m_third.process(m_mixer, plate2);
+    m_sendSum += plate2;
+    m_returnVolts += m_returnStep;
+    const double plate3 = m_third.process(m_mixer, plate2, m_returnVolts / returnOhms);
     const double speaker = m_power.process(m_masterNetwork, plate3);
     m_nodes = {m_first.grid(), plate1, m_second.grid(), plate2,
                m_third.grid(), plate3, m_power.input(), speaker};
     return speaker;
+}
+
+/// What the springs give back for one sample of the host, in volts before the 470 kohm.
+double Amplifier::reverbReturn(double plate) noexcept SILVERLAND_NONBLOCKING {
+    if (!m_reverbIsOn)
+        return 0.0;
+    m_sendLows += m_sendCoefficient * (plate - m_sendLows);
+    const double driven = driverVolts * std::tanh(m_dwellGain * (plate - m_sendLows) / driverVolts);
+    return m_reverbGain * static_cast<double>(m_tank.process(static_cast<float>(driven)));
 }
 
 void Amplifier::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING {
@@ -213,6 +254,11 @@ void Amplifier::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKIN
             m_oversampler.process(static_cast<double>(sample) * inputVolts,
                                   [this](double volts) { return processVolts(volts); });
         sample = static_cast<float>(output * outputScale);
+
+        // The springs answer one sample late, in a straight line from one sample to the next.
+        const double target = reverbReturn(m_sendSum / Oversampler::factor);
+        m_returnStep = (target - m_returnVolts) / Oversampler::factor;
+        m_sendSum = 0.0;
     }
 }
 

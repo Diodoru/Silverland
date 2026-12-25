@@ -134,10 +134,41 @@ TEST_CASE("the output tubes shift their bias when pushed hard, and recover") {
     CHECK(std::abs(stage.biasShift()) < 0.1);
 }
 
+TEST_CASE("a soft supply lets the attack through, gives way, then comes back") {
+    const auto levels = [](double ohms) {
+        PowerStage stage;
+        stage.prepare(rate);
+        stage.setSupplyResistance(ohms);
+        const auto loud = play(stage, 6.0, 400.0, 0.4);
+        const double lowest = stage.supply();
+        play(stage, 0.0, 400.0, 0.5);
+        const auto rmsOver = [&](double from, double to) {
+            double sum = 0.0;
+            const auto first = static_cast<std::size_t>(from * rate);
+            const auto last = static_cast<std::size_t>(to * rate);
+            for (std::size_t i = first; i < last; ++i)
+                sum += loud[i] * loud[i];
+            return 10 * std::log10(sum / static_cast<double>(last - first));
+        };
+        struct {
+            double attack, later, lowest, restored;
+        } const result{rmsOver(0.0, 0.01), rmsOver(0.3, 0.4), lowest, stage.supply()};
+        return result;
+    };
+    const auto firm = levels(0.0);
+    const auto soft = levels(750.0);
+    CHECK(firm.lowest == firm.restored);
+    CHECK_THAT(soft.attack, WithinAbs(firm.attack, 1.0));
+    CHECK(soft.later < firm.later - 1.5);
+    CHECK(soft.lowest < firm.lowest - 30.0);
+    CHECK_THAT(soft.restored, WithinAbs(firm.restored, 1.0));
+}
+
 TEST_CASE("the solver always arrives, however violent the signal") {
     PowerStage stage;
     stage.prepare(rate);
     stage.configure(GENERATE(820.0, 4700.0), GENERATE(10.0, 3000.0));
+    stage.setSupplyResistance(GENERATE(0.0, 1500.0));
     auto network = jack();
     int most = 0;
     double volts = 1.0;

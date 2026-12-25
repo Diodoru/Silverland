@@ -8,6 +8,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <span>
@@ -174,12 +175,13 @@ TEST_CASE("silence stays silent, and the amplifier falls silent after the last n
 
 TEST_CASE("moving a knob or a switch does not click") {
     // A click is a step larger than the wave has with either setting.
-    const AmplifierControls after =
-        GENERATE(AmplifierControls{.volume = 9.0f}, AmplifierControls{.treble = 10.0f},
-                 AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
-                 AmplifierControls{.bright = true}, AmplifierControls{.midBoost = true},
-                 AmplifierControls{.deep = true}, AmplifierControls{.dirtyPreamp = true},
-                 AmplifierControls{.dirtyPower = true});
+    const AmplifierControls after = GENERATE(
+        AmplifierControls{.volume = 9.0f}, AmplifierControls{.treble = 10.0f},
+        AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
+        AmplifierControls{.bright = true}, AmplifierControls{.midBoost = true},
+        AmplifierControls{.deep = true}, AmplifierControls{.dirtyPreamp = true},
+        AmplifierControls{.dirtyPower = true}, AmplifierControls{.reverb = 10.0f},
+        AmplifierControls{.reverb = 5.0f, .dwell = 10.0f}, AmplifierControls{.sag = 10.0f});
 
     const auto settled = [](const AmplifierControls& controls) {
         Amplifier amplifier;
@@ -237,12 +239,52 @@ TEST_CASE("a switch does not thump in the silence after a loud note") {
     CHECK(peak < 0.003f); // -50 dBFS, when the note itself was at -8
 }
 
+TEST_CASE("the reverb adds to the sound and takes nothing from it") {
+    const auto play = [](float reverb) {
+        Amplifier amplifier;
+        amplifier.setControls({.reverb = reverb});
+        amplifier.reset();
+        auto samples = sine(330.0, 0.05, 0.1, 48000.0);
+        samples.resize(96000, 0.0f);
+        amplifier.process(samples);
+        return samples;
+    };
+    const auto dry = play(0.0f);
+    const auto wet = play(6.0f);
+    // Until the springs answer, not one bit differs.
+    CHECK(std::equal(dry.begin(), dry.begin() + 1500, wet.begin()));
+
+    const auto loudest = [](const std::vector<float>& samples, std::size_t from) {
+        float peak = 0.0f;
+        for (std::size_t i = from; i < samples.size(); ++i)
+            peak = std::max(peak, std::abs(samples[i]));
+        return peak;
+    };
+    CHECK(loudest(dry, 24000) < 1.0e-4f);
+    CHECK(loudest(wet, 24000) > 1.0e-3f);
+}
+
+TEST_CASE("a reverb closed then opened again does not play what it held") {
+    Amplifier amplifier;
+    amplifier.setControls({.reverb = 8.0f});
+    amplifier.reset();
+    auto note = sine(330.0, 0.2, 0.5, 48000.0);
+    amplifier.process(note);
+    amplifier.setControls({.reverb = 0.0f});
+    std::vector<float> rest(48000, 0.0f);
+    amplifier.process(rest);
+    amplifier.setControls({.reverb = 8.0f});
+    std::ranges::fill(rest, 0.0f);
+    amplifier.process(rest);
+    CHECK(std::ranges::all_of(rest, [](float x) { return std::abs(x) < 1.0e-5f; }));
+}
+
 TEST_CASE("the amplifier does not care about the length of the blocks") {
     const auto input = sine(330.0, 0.3, 0.3, 48000.0);
     const auto play = [&](std::size_t length) {
         Amplifier amplifier;
         auto samples = input;
-        amplifier.setControls({.volume = 7.0f});
+        amplifier.setControls({.volume = 7.0f, .reverb = 5.0f, .sag = 5.0f});
         for (std::size_t start = 0; start < samples.size(); start += length)
             amplifier.process(
                 std::span(samples).subspan(start, std::min(length, samples.size() - start)));
@@ -258,7 +300,8 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
     std::mt19937 random(7);
     std::uniform_real_distribution<float> knob(0.0f, 10.0f);
     std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
-    Amplifier amplifier;
+    const auto owner = std::make_unique<Amplifier>(); // two of them would be too much for the stack
+    Amplifier& amplifier = *owner;
     const double rate = GENERATE(44100.0, 96000.0);
     amplifier.prepare(rate);
 
@@ -277,7 +320,7 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
 
     // It must still be an amplifier afterwards, and not something finite but dead.
     amplifier.setControls({});
-    std::vector<float> rest(96000, 0.0f);
+    std::vector<float> rest(480000, 0.0f); // the springs take their time
     amplifier.process(rest);
     Amplifier fresh;
     fresh.prepare(rate);
@@ -303,7 +346,8 @@ TEST_CASE("a value that is not a number shows at the output, where the guard wai
 }
 
 TEST_CASE("after a reset the amplifier starts again exactly as new") {
-    Amplifier used;
+    const auto owner = std::make_unique<Amplifier>();
+    Amplifier& used = *owner;
     auto loud = sine(110.0, 2.0, 0.2, 48000.0);
     used.process(loud);
     used.reset();

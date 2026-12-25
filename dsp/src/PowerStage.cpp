@@ -3,6 +3,7 @@
 #include "silverland/dsp/RootFinding.h"
 #include "silverland/dsp/Tubes.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace silverland {
@@ -35,6 +36,9 @@ constexpr double plateSupply = 410.0;
 constexpr double screenSupply = 400.0;
 constexpr double outputBias = -42.0;
 constexpr double halfTurnsRatio = 11.456; // sqrt(4200 / 8) / 2
+
+/// The reservoir of the supply. With its resistance it sets how fast the voltage falls and returns.
+constexpr double supplyFarads = 50.0e-6;
 
 // The output transformer, and an open-back guitar speaker: resonance near 90 Hz, impedance rising
 // again above 1 kHz.
@@ -139,6 +143,9 @@ void PowerStage::reset() noexcept SILVERLAND_NONBLOCKING {
     m_feedbackVolts = 0.0;
     m_input = 0.0;
     m_iterations = 0;
+    m_supply = plateSupply;
+    m_screenShare = 1.0;
+    m_screenGain = 1.0;
 }
 
 void PowerStage::configure(double feedbackOhms,
@@ -151,6 +158,21 @@ void PowerStage::configure(double feedbackOhms,
     m_feedback.capacitor(1, Feedback::ground, presenceFarads);
     m_feedback.finish(0);
     m_feedbackMemory = m_feedback.memory();
+}
+
+void PowerStage::setSupplyResistance(double ohms) noexcept SILVERLAND_NONBLOCKING {
+    m_supplyOhms = ohms;
+    m_supplyStep = ohms > 0.0 ? std::min(1.0, 1 / (ohms * supplyFarads * m_sampleRate)) : 1.0;
+}
+
+void PowerStage::updateSupply(double drawn) noexcept SILVERLAND_NONBLOCKING {
+    if (m_supplyOhms == 0.0 && m_supply == plateSupply)
+        return;
+    const double target = plateSupply - m_supplyOhms * (drawn - 2 * restingCurrent());
+    m_supply += m_supplyStep * (target - m_supply);
+    // Koren's law seen from another screen voltage: the same curve, stretched both ways.
+    m_screenShare = m_supply / plateSupply;
+    m_screenGain = std::pow(m_screenShare, tube6L6GC.exponent);
 }
 
 double PowerStage::restingCurrent() const noexcept {
@@ -171,14 +193,19 @@ PowerStage::Attempt PowerStage::attempt(double input,
     const double difference = input - m_feedbackMemory - feedbackShare * speakerVolts;
     const auto rising = m_inverter.rising(difference);
     const auto falling = m_inverter.falling(difference);
+    const auto drive = [this](double grid) noexcept {
+        const auto point = m_drive.at((outputBias + grid) / m_screenShare);
+        return CurveTable::Point{point.value * m_screenGain,
+                                 point.slope * m_screenGain / m_screenShare};
+    };
     const auto risingGrid = outputGrid(rising.value, m_risingShift);
     const auto fallingGrid = outputGrid(falling.value, m_fallingShift);
-    const auto risingDrive = m_drive.at(outputBias + risingGrid.value);
-    const auto fallingDrive = m_drive.at(outputBias + fallingGrid.value);
+    const auto risingDrive = drive(risingGrid.value);
+    const auto fallingDrive = drive(fallingGrid.value);
 
     // One plate goes down while the other goes up.
-    const double risingPlate = plateSupply - halfTurnsRatio * speakerVolts;
-    const double fallingPlate = plateSupply + halfTurnsRatio * speakerVolts;
+    const double risingPlate = m_supply - halfTurnsRatio * speakerVolts;
+    const double fallingPlate = m_supply + halfTurnsRatio * speakerVolts;
     const auto risingKnee = pentodeKnee(tube6L6GC, risingPlate);
     const auto fallingKnee = pentodeKnee(tube6L6GC, fallingPlate);
 
@@ -200,6 +227,7 @@ PowerStage::Attempt PowerStage::attempt(double input,
     return {m_speakerMemory + ohms * current - speakerVolts,
             ohms * currentSlope - 1,
             current,
+            risingDrive.value * risingKnee.value + fallingDrive.value * fallingKnee.value,
             rising.value,
             risingGrid.value,
             falling.value,
@@ -227,6 +255,7 @@ double PowerStage::amplify(double input) noexcept SILVERLAND_NONBLOCKING {
     m_risingShift += m_couplingStep * (result.risingPlate - m_risingShift - result.risingGrid);
     m_fallingShift += m_couplingStep * (result.fallingPlate - m_fallingShift - result.fallingGrid);
 
+    updateSupply(result.drawn);
     m_speaker.advance(0.0, -result.current);
     m_speakerMemory = m_speaker.memory();
     m_feedbackVolts = m_feedbackMemory + m_feedback.direct() * volts;

@@ -1,17 +1,20 @@
 set(sources
     src/Amplifier.cpp
+    src/Cabinet.cpp
     src/CurveTable.cpp
     src/FaultGuard.cpp
     src/ImpulseResponse.cpp
     src/Oversampler.cpp
     src/PowerStage.cpp
     src/SmoothedGain.cpp
+    src/SpringTank.cpp
     src/TriodeStage.cpp
     src/Tubes.cpp)
 
 add_library(silverland_dsp STATIC
     ${sources}
     include/silverland/dsp/Amplifier.h
+    include/silverland/dsp/Cabinet.h
     include/silverland/dsp/CurveTable.h
     include/silverland/dsp/FaultGuard.h
     include/silverland/dsp/ImpulseResponse.h
@@ -23,6 +26,7 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/Realtime.h
     include/silverland/dsp/RootFinding.h
     include/silverland/dsp/SmoothedGain.h
+    include/silverland/dsp/SpringTank.h
     include/silverland/dsp/TriodeStage.h
     include/silverland/dsp/Tubes.h)
 target_include_directories(silverland_dsp PUBLIC include)
@@ -30,6 +34,7 @@ silverland_strict_sources(${sources})
 
 set(test_sources
     tests/AmplifierTests.cpp
+    tests/CabinetTests.cpp
     tests/FaultGuardTests.cpp
     tests/ImpulseResponseTests.cpp
     tests/OversamplerTests.cpp
@@ -37,6 +42,7 @@ set(test_sources
     tests/PassiveNetworkTests.cpp
     tests/PowerStageTests.cpp
     tests/SmoothedGainTests.cpp
+    tests/SpringTankTests.cpp
     tests/TubesTests.cpp)
 
 add_executable(silverland_dsp_tests ${test_sources})

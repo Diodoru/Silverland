@@ -4,6 +4,7 @@
 #include "silverland/dsp/PassiveNetwork.h"
 #include "silverland/dsp/PowerStage.h"
 #include "silverland/dsp/Realtime.h"
+#include "silverland/dsp/SpringTank.h"
 #include "silverland/dsp/TriodeStage.h"
 
 #include <array>
@@ -24,6 +25,9 @@ struct AmplifierControls {
     bool deep = false;
     bool dirtyPreamp = false;
     bool dirtyPower = false;
+    float reverb = 0.0f;
+    float dwell = 5.0f;
+    float sag = 0.0f;
 };
 
 /// The whole amplifier head, from the guitar jack to the loudspeaker terminals
@@ -47,7 +51,8 @@ public:
     Amplifier(const Amplifier&) = delete;
     Amplifier& operator=(const Amplifier&) = delete;
 
-    void prepare(double sampleRate) noexcept;
+    /// Allocates. Not for the audio thread.
+    void prepare(double sampleRate);
 
     /// Silence everywhere, and the knobs where they should be.
     void reset() noexcept SILVERLAND_NONBLOCKING;
@@ -65,13 +70,15 @@ private:
     struct Positions {
         double volume, treble, middle, bass, presence, master;
         double bright, midBoost, deep, dirtyPreamp, dirtyPower;
+        double reverb, dwell, sag;
     };
-    static constexpr std::size_t controlCount = 11;
+    static constexpr std::size_t controlCount = 14;
     static_assert(sizeof(Positions) == controlCount * sizeof(double));
 
     void moveControls() noexcept SILVERLAND_NONBLOCKING;
     void configure() noexcept SILVERLAND_NONBLOCKING;
     double processVolts(double guitar) noexcept SILVERLAND_NONBLOCKING;
+    double reverbReturn(double plate) noexcept SILVERLAND_NONBLOCKING;
 
     double m_sampleRate = 48000.0;
     Oversampler m_oversampler;
@@ -85,6 +92,17 @@ private:
     TriodeStage m_third;
     PassiveNetwork<5, 3> m_masterNetwork;
     PowerStage m_power;
+
+    // The reverb runs at the rate of the host: nothing above 4 kHz ever comes out of the springs.
+    SpringTank m_tank;
+    double m_dwellGain = 0.0;
+    double m_reverbGain = 0.0;
+    bool m_reverbIsOn = false;
+    double m_sendCoefficient = 0.0;
+    double m_sendLows = 0.0;
+    double m_sendSum = 0.0;
+    double m_returnVolts = 0.0;
+    double m_returnStep = 0.0;
 
     std::array<double, controlCount> m_targets{};
     std::array<double, controlCount> m_positions{};
