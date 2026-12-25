@@ -32,7 +32,7 @@ powershell -ExecutionPolicy RemoteSigned -File tools\install.ps1   # installer l
 ## Documentation
 
 - [docs/brief.md](docs/brief.md) : ce qu'on construit, et dans quel ordre.
-- [docs/reaper/p1.md](docs/reaper/p1.md) : essai de l'ampli, à faire guitare en main.
+- [docs/reaper](docs/reaper) : fiches d'essai, à faire guitare en main. La dernière : [p3.md](docs/reaper/p3.md).
 - [CLAUDE.md](CLAUDE.md) : règles de développement et invariants temps réel.
 - [docs/adr](docs/adr) : décisions structurantes et alternatives écartées.
 - [docs/listening](docs/listening/README.md) : prises DI, témoins et journal d'écoute.
