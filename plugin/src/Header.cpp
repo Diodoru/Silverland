@@ -6,7 +6,7 @@
 
 using silverland::Parameter;
 
-/// A page, drawn as what it shows.
+/// A page: the silhouette of what stands there, and its name. The one that is open has its lamp on.
 class Header::PageButton final : public juce::Button {
 public:
     PageButton(int page, const char* name) : Button(juce::String::fromUTF8(name)), m_page(page) {
@@ -15,44 +15,73 @@ public:
     }
 
     void paintButton(juce::Graphics& graphics, bool isHighlighted, bool) override {
-        const auto area = getLocalBounds().toFloat();
-        if (getToggleState() || isHighlighted) {
-            graphics.setColour(Theme::white.withAlpha(getToggleState() ? 0.16f : 0.08f));
-            graphics.fillRoundedRectangle(area, 9.0f);
+        auto area = getLocalBounds().toFloat();
+        const bool isOpen = getToggleState();
+        const float alpha = isOpen ? 1.0f : isHighlighted ? 0.88f : 0.66f;
+
+        const auto lamp = area.removeFromBottom(4).withSizeKeepingCentre(22, 2.4f);
+        if (isOpen) {
+            for (int halo = 3; halo > 0; --halo) {
+                graphics.setColour(Theme::ice.withAlpha(0.13f));
+                graphics.fillRoundedRectangle(lamp.expanded(2.0f * static_cast<float>(halo)), 5.0f);
+            }
+            graphics.setColour(Theme::ice);
+            graphics.fillRoundedRectangle(lamp, 1.2f);
         }
-        graphics.setColour(Theme::white.withAlpha(getToggleState() ? 1.0f : 0.65f));
-        const auto icon = area.withSizeKeepingCentre(30, 24);
-        const juce::PathStrokeType stroke(2.0f);
-        juce::Path path;
-        switch (m_page) {
-        case 0: // the head of the amplifier
-            path.addRoundedRectangle(icon.withSizeKeepingCentre(30, 18), 2.5f);
-            path.startNewSubPath(icon.getX() + 1, icon.getCentreY() - 1.5f);
-            path.lineTo(icon.getRight() - 1, icon.getCentreY() - 1.5f);
-            for (int i = 0; i < 4; ++i)
-                graphics.fillEllipse(icon.getX() + 6 + 5.2f * static_cast<float>(i),
-                                     icon.getCentreY() - 6.7f, 2.6f, 2.6f);
-            break;
-        case 1: // the speaker
-            path.addEllipse(icon.withSizeKeepingCentre(23, 23));
-            path.addEllipse(icon.withSizeKeepingCentre(7, 7));
-            break;
-        default: // the rack
-            path.addRoundedRectangle(icon.withHeight(10.5f), 2.0f);
-            path.addRoundedRectangle(icon.withTrimmedTop(13.5f), 2.0f);
-            for (const float y : {5.2f, 18.7f})
-                for (int i = 0; i < 3; ++i)
-                    graphics.fillEllipse(icon.getRight() - 7 - 5 * static_cast<float>(i),
-                                         icon.getY() + y - 1.3f, 2.6f, 2.6f);
-            break;
-        }
-        graphics.strokePath(path, stroke);
-        if (getToggleState())
-            graphics.fillEllipse(
-                juce::Rectangle<float>(4, 4).withCentre({area.getCentreX(), area.getBottom() - 4}));
+        graphics.setColour(Theme::white.withAlpha(alpha));
+        graphics.setFont(Theme::label(9.5f));
+        graphics.drawText(getName(), area.removeFromBottom(13), juce::Justification::centred);
+        graphics.fillPath(silhouette(area.withSizeKeepingCentre(34, 25)));
     }
 
 private:
+    /// What is drawn twice is a hole.
+    [[nodiscard]] juce::Path silhouette(juce::Rectangle<float> box) const {
+        juce::Path path;
+        path.setUsingNonZeroWinding(false);
+        const float x = box.getCentreX();
+        const float y = box.getCentreY();
+        const auto hole = [&](float centreX, float centreY, float radius) {
+            path.addEllipse(centreX - radius, centreY - radius, 2 * radius, 2 * radius);
+        };
+        switch (m_page) {
+        case 0: // a pedal between its two cables
+            path.addRoundedRectangle(x - 8, y - 12, 16.0f, 24.0f, 2.5f);
+            hole(x - 3.6f, y - 7, 1.9f);
+            hole(x + 3.6f, y - 7, 1.9f);
+            path.addRectangle(x - 5, y - 2.2f, 10.0f, 1.4f);
+            hole(x, y + 6, 2.6f);
+            path.addRoundedRectangle(x - 16, y - 1.4f, 7.0f, 2.8f, 1.2f);
+            path.addRoundedRectangle(x + 9, y - 1.4f, 7.0f, 2.8f, 1.2f);
+            break;
+        case 1: // the head, its handle, its panel and its cloth
+            path.addRoundedRectangle(x - 16, y - 7.5f, 32.0f, 19.0f, 2.2f);
+            path.addRectangle(x - 13.5f, y - 0.2f, 27.0f, 1.3f);
+            for (int i = 0; i < 5; ++i)
+                hole(x - 11 + 5.5f * static_cast<float>(i), y - 3.8f, 1.35f);
+            path.addRoundedRectangle(x - 6, y - 11.5f, 12.0f, 2.0f, 1.0f);
+            path.addRectangle(x - 6, y - 10, 1.8f, 2.5f);
+            path.addRectangle(x + 4.2f, y - 10, 1.8f, 2.5f);
+            break;
+        case 2: // the cabinet, its speaker and the dome in the middle
+            path.addRoundedRectangle(x - 12, y - 12, 24.0f, 24.0f, 2.5f);
+            hole(x, y, 9.2f);
+            hole(x, y, 7.4f);
+            hole(x, y, 3.0f);
+            break;
+        default: // the rack: a dial above, faders below
+            path.addRoundedRectangle(x - 16, y - 12, 32.0f, 11.2f, 1.8f);
+            path.addRoundedRectangle(x - 12.5f, y - 9.4f, 10.0f, 6.0f, 1.0f);
+            hole(x + 4, y - 6.4f, 2.2f);
+            hole(x + 10.5f, y - 6.4f, 2.2f);
+            path.addRoundedRectangle(x - 16, y + 0.8f, 32.0f, 11.2f, 1.8f);
+            for (int i = 0; i < 4; ++i)
+                path.addRectangle(x - 11 + 6.8f * static_cast<float>(i), y + 3, 1.6f, 6.8f);
+            break;
+        }
+        return path;
+    }
+
     int m_page;
 };
 
@@ -93,11 +122,11 @@ Header::Header(PluginProcessor& processor)
     setInterceptsMouseClicks(false, true);
     setSize(scene::width, height);
 
-    constexpr std::array<const char*, pageCount> names{"Ampli", "Baffle", "Écho et reverb"};
+    constexpr std::array<const char*, pageCount> names{"PÉDALES", "AMPLI", "BAFFLE", "RACK"};
     for (int page = 0; page < pageCount; ++page) {
         auto& button = m_pages[static_cast<std::size_t>(page)];
         button = std::make_unique<PageButton>(page, names[static_cast<std::size_t>(page)]);
-        button->setBounds(scene::width / 2 - 96 + 66 * page, 8, 60, 46);
+        button->setBounds(scene::width / 2 - 129 + 66 * page, 8, 60, 48);
         button->onClick = [this, page] {
             if (onPage)
                 onPage(page);
@@ -125,6 +154,15 @@ Header::Header(PluginProcessor& processor)
             onGuide();
     };
     addAndMakeVisible(m_guideButton);
+
+    m_tunerButton.setButtonText("Accorder la guitare");
+    m_tunerButton.setTooltip(juce::String::fromUTF8("Ouvre l'accordeur."));
+    m_tunerButton.setBounds(scene::width - 300, 76, 150, 26);
+    m_tunerButton.onClick = [this] {
+        if (onTuner)
+            onTuner();
+    };
+    addAndMakeVisible(m_tunerButton);
 
     m_previous = std::make_unique<IconButton>("Son précédent", false);
     m_next = std::make_unique<IconButton>("Son suivant", true);
@@ -181,10 +219,16 @@ void Header::openPresetMenu() {
     const int current = m_processor.presets().currentIndex();
     juce::PopupMenu menu;
     juce::String category;
+    bool isSecondColumn = false;
     for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
         const auto& preset = presets[static_cast<std::size_t>(i)];
         if (preset.category != category) {
             category = preset.category;
+            // Two columns, cut between two categories.
+            if (!isSecondColumn && i >= static_cast<int>(presets.size()) / 2) {
+                menu.addColumnBreak();
+                isSecondColumn = true;
+            }
             menu.addSectionHeader(category.toUpperCase());
         }
         menu.addItem(i + 1, preset.name, true, i == current);
@@ -195,7 +239,7 @@ void Header::openPresetMenu() {
     menu.showMenuAsync(juce::PopupMenu::Options()
                            .withTargetComponent(m_name)
                            .withMinimumWidth(m_name.getWidth())
-                           .withMaximumNumColumns(1),
+                           .withMaximumNumColumns(2),
                        [this, self = juce::Component::SafePointer<Header>(this)](int chosen) {
                            if (self == nullptr)
                                return;

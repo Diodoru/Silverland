@@ -5,6 +5,7 @@
 #include "Pictures.h"
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "TunerPanel.h"
 #include "Views.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -21,9 +22,10 @@ public:
 
     void resized() override;
     void paint(juce::Graphics& graphics) override;
-    /// 0: amplifier, 1: cabinet, 2: echo and reverb.
+    /// 0: pedals, 1: amplifier, 2: cabinet, 3: echo and reverb.
     void showPage(int page);
     void showGuide();
+    void showTuner();
 
 private:
     /// The line at the bottom, which explains whatever is under the mouse.
@@ -44,6 +46,7 @@ private:
     Header m_header;
     std::unique_ptr<HelpLine> m_help;
     InputGuide m_guide;
+    TunerPanel m_tuner;
     Question m_question;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditor)

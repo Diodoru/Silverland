@@ -12,6 +12,8 @@
 #include <complex>
 #include <cstdio>
 #include <exception>
+#include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -420,13 +422,18 @@ double loudness(const std::vector<float>& left, const std::vector<float>& right,
 /// Plays every factory preset on a guitar take, to bring them to the same loudness.
 void printPresets(const Settings& settings) {
     const auto take = readWav(settings.at("in"));
-    for (const auto& preset : silverland::factoryPresets()) {
+    // Every sound takes a while: they are played side by side, and printed in order.
+    const auto play = [&take](const silverland::FactoryPreset& preset) {
         const silverland::Panel panel = preset.panel();
-        Amplifier amplifier;
-        amplifier.setControls(panel.amplifier());
-        amplifier.prepare(take.sampleRate);
+        const auto amplifier = std::make_unique<Amplifier>();
+        amplifier->setControls(panel.amplifier());
+        amplifier->prepare(take.sampleRate);
         auto left = take.samples;
-        amplifier.process(left);
+        const auto pedals = std::make_unique<silverland::PedalBoard>();
+        pedals->setControls(panel.pedals());
+        pedals->prepare(take.sampleRate);
+        pedals->process(left);
+        amplifier->process(left);
         left = through(silverland::resampled(silverland::makeCabinet(
                                                  panel[silverland::Parameter::microphonePosition]),
                                              take.sampleRate),
@@ -449,8 +456,16 @@ void printPresets(const Settings& settings) {
                 sample = static_cast<float>(gain * static_cast<double>(sample));
                 peak = std::max(peak, std::abs(static_cast<double>(sample)));
             }
+        return std::pair{decibels(peak), loudness(left, right, take.sampleRate)};
+    };
+    std::vector<std::future<std::pair<double, double>>> results;
+    for (const auto& preset : silverland::factoryPresets())
+        results.push_back(std::async(std::launch::async, play, std::cref(preset)));
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        const auto& preset = silverland::factoryPresets()[i];
+        const auto [peak, loud] = results[i].get();
         std::printf("  %-8s %-24s peak %6.1f dBFS, loudness %6.1f LUFS\n", preset.category,
-                    preset.name, decibels(peak), loudness(left, right, take.sampleRate));
+                    preset.name, peak, loud);
     }
 }
 

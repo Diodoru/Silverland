@@ -34,7 +34,10 @@ private:
 
 /// A plugin ready to play, with the JUCE message loop that its parameters need.
 struct Fixture {
-    explicit Fixture(double rate = sampleRate) { plugin.prepareToPlay(rate, blockSize); }
+    explicit Fixture(double rate = sampleRate) {
+        plugin.setRateAndBufferSizeDetails(rate, blockSize); // as a host does
+        plugin.prepareToPlay(rate, blockSize);
+    }
 
     juce::ScopedJuceInitialiser_GUI juce;
     TemporaryFolder presetFolder;

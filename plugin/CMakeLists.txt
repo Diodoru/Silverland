@@ -16,6 +16,8 @@ juce_add_binary_data(silverland_pictures SOURCES
     assets/cab.jpg
     assets/fader.png
     assets/microphone.png
+    assets/pedals-off.jpg
+    assets/pedals-on.jpg
     assets/rack-off.jpg
     assets/rack-on.jpg)
 
@@ -29,6 +31,7 @@ set(sources
     src/PluginProcessor.cpp
     src/PresetLibrary.cpp
     src/Theme.cpp
+    src/TunerPanel.cpp
     src/Views.cpp)
 
 target_sources(Silverland PRIVATE

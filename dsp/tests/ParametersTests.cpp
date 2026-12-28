@@ -15,13 +15,16 @@ TEST_CASE("parameter identifiers are the ones saved in projects") {
     // "dwell" and "reverb" left with the springs of the amplifier, in version 0.5: their value goes
     // to the reverb of the rack when an older project is opened (ADR 0007).
     constexpr std::array<const char*, parameterCount> expected{
-        "input_trim",     "output",     "treble",         "middle",        "bass",
-        "bright",         "mid_boost",  "deep",           "contour",       "dirty",
-        "volume",         "master",     "play",           "mic_position",  "echo_on",
-        "echo_mode",      "echo_time",  "echo_sync",      "echo_feedback", "echo_mod",
-        "echo_drive",     "echo_bass",  "echo_treble",    "echo_width",    "echo_mix",
-        "space_on",       "space_mode", "space_predelay", "space_decay",   "space_low_cut",
-        "space_high_cut", "space_mix"};
+        "input_trim",     "output",      "treble",         "middle",        "bass",
+        "bright",         "mid_boost",   "deep",           "contour",       "dirty",
+        "volume",         "master",      "play",           "mic_position",  "echo_on",
+        "echo_mode",      "echo_time",   "echo_sync",      "echo_feedback", "echo_mod",
+        "echo_drive",     "echo_bass",   "echo_treble",    "echo_width",    "echo_mix",
+        "space_on",       "space_mode",  "space_predelay", "space_decay",   "space_low_cut",
+        "space_high_cut", "space_mix",   "comp_on",        "comp_output",   "comp_sensitivity",
+        "drive_on",       "drive_drive", "drive_accent",   "drive_tone",    "drive_level",
+        "drive_rock",     "fuzz_on",     "fuzz_volume",    "fuzz_fuzz",     "chorus_on",
+        "chorus_rate",    "chorus_depth"};
     for (std::size_t i = 0; i < parameterCount; ++i)
         CHECK(std::string(parameterSpecs[i].id) == expected[i]);
 }

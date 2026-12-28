@@ -71,6 +71,23 @@ enum class Parameter : std::size_t {
     spaceLowCut,
     spaceHighCut,
     spaceMix,
+    // The pedals, in the order of the signal. At the end, as anything that comes later: a host may
+    // know a parameter by its rank.
+    compressorOn,
+    compressorOutput,
+    compressorSensitivity,
+    driveOn,
+    driveDrive,
+    driveAccent,
+    driveTone,
+    driveLevel,
+    driveRock,
+    fuzzOn,
+    fuzzVolume,
+    fuzzFuzz,
+    chorusOn,
+    chorusRate,
+    chorusDepth,
     count
 };
 
@@ -118,6 +135,21 @@ inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
         {"space_low_cut", "Reverb Low Cut", "Hz", 20.0f, 1000.0f, 150.0f, knob, 150.0f},
         {"space_high_cut", "Reverb High Cut", "Hz", 1000.0f, 16000.0f, 6000.0f, knob, 5000.0f},
         {"space_mix", "Reverb Mix", "", 0.0f, 10.0f, 3.0f},
+        {"comp_on", "Compressor", "", 0.0f, 1.0f, 0.0f, toggle},
+        {"comp_output", "Compressor Output", "", 0.0f, 10.0f, 3.0f},
+        {"comp_sensitivity", "Compressor Sensitivity", "", 0.0f, 10.0f, 5.0f},
+        {"drive_on", "Overdrive", "", 0.0f, 1.0f, 0.0f, toggle},
+        {"drive_drive", "Overdrive Drive", "", 0.0f, 10.0f, 4.0f},
+        {"drive_accent", "Overdrive Accent", "", 0.0f, 10.0f, 5.0f},
+        {"drive_tone", "Overdrive Tone", "", 0.0f, 10.0f, 5.0f},
+        {"drive_level", "Overdrive Level", "", 0.0f, 10.0f, 2.0f},
+        {"drive_rock", "Overdrive Rock", "", 0.0f, 1.0f, 1.0f, toggle},
+        {"fuzz_on", "Fuzz", "", 0.0f, 1.0f, 0.0f, toggle},
+        {"fuzz_volume", "Fuzz Volume", "", 0.0f, 10.0f, 6.0f},
+        {"fuzz_fuzz", "Fuzz Amount", "", 0.0f, 10.0f, 7.0f},
+        {"chorus_on", "Chorus", "", 0.0f, 1.0f, 0.0f, toggle},
+        {"chorus_rate", "Chorus Rate", "", 0.0f, 10.0f, 3.0f},
+        {"chorus_depth", "Chorus Depth", "", 0.0f, 10.0f, 5.0f},
     }};
 }();
 

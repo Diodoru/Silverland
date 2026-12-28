@@ -28,6 +28,8 @@ const juce::Image& Pictures::get(std::size_t index) {
         {BinaryData::rackon_jpg, BinaryData::rackon_jpgSize},
         {BinaryData::microphone_png, BinaryData::microphone_pngSize},
         {BinaryData::fader_png, BinaryData::fader_pngSize},
+        {BinaryData::pedalsoff_jpg, BinaryData::pedalsoff_jpgSize},
+        {BinaryData::pedalson_jpg, BinaryData::pedalson_jpgSize},
     }};
     juce::Image& image = m_images[index];
     if (image.isNull())

@@ -63,7 +63,7 @@ private:
 
 PluginEditor::PluginEditor(PluginProcessor& processor)
     : AudioProcessorEditor(processor), m_processor(processor), m_header(processor),
-      m_help(std::make_unique<HelpLine>()), m_guide(processor) {
+      m_help(std::make_unique<HelpLine>()), m_guide(processor), m_tuner(processor) {
     setLookAndFeel(&m_theme);
     setOpaque(true);
     addAndMakeVisible(m_stage);
@@ -75,16 +75,18 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     m_stage.addAndMakeVisible(m_header);
     m_stage.addAndMakeVisible(*m_help);
     m_stage.addChildComponent(m_guide);
+    m_stage.addChildComponent(m_tuner);
     m_stage.addChildComponent(m_question);
 
     m_header.onPage = [this](int page) { showPage(page); };
     m_header.onGuide = [this] { showGuide(); };
+    m_header.onTuner = [this] { showTuner(); };
     m_header.onSaveAs = [this] { askWhereToSave(); };
     m_header.onRemove = [this] { askToRemove(); };
     m_header.onError = [this](const juce::String& text) {
         m_question.tell(juce::String::fromUTF8("Ça n'a pas marché"), text);
     };
-    showPage(0);
+    showPage(1);
 
     // Read first: setting the limits already resizes the window.
     const int saved = processor.editorWidth.load();
@@ -119,8 +121,10 @@ void PluginEditor::showPage(int page) {
     if (view == nullptr) {
         // Built at the first visit, with its pictures.
         if (page == 0)
-            view = std::make_unique<AmpView>(m_processor, *m_pictures);
+            view = std::make_unique<PedalView>(m_processor, *m_pictures);
         else if (page == 1)
+            view = std::make_unique<AmpView>(m_processor, *m_pictures);
+        else if (page == 2)
             view = std::make_unique<CabView>(m_processor, *m_pictures);
         else
             view = std::make_unique<RackView>(m_processor, *m_pictures);
@@ -137,6 +141,11 @@ void PluginEditor::showGuide() {
     m_guide.toFront(true);
 }
 
+void PluginEditor::showTuner() {
+    m_tuner.setVisible(true);
+    m_tuner.toFront(true);
+}
+
 void PluginEditor::timerCallback() {
     const auto levels = m_processor.takeLevels();
     m_header.refresh(levels);
@@ -144,6 +153,8 @@ void PluginEditor::timerCallback() {
     m_help->refresh(m_stage);
     if (m_guide.isVisible())
         m_guide.refresh(levels);
+    if (m_tuner.isVisible())
+        m_tuner.refresh();
 }
 
 void PluginEditor::askWhereToSave() {

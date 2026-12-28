@@ -13,7 +13,7 @@
 class Header final : public juce::Component {
 public:
     static constexpr int height = 156;
-    static constexpr int pageCount = 3;
+    static constexpr int pageCount = 4;
 
     explicit Header(PluginProcessor& processor);
     ~Header() override;
@@ -24,6 +24,7 @@ public:
 
     std::function<void(int)> onPage;
     std::function<void()> onGuide;
+    std::function<void()> onTuner;
     std::function<void()> onSaveAs;
     std::function<void()> onRemove;
     std::function<void(const juce::String&)> onError;
@@ -42,6 +43,7 @@ private:
     LevelMeter m_inputMeter;
     LevelMeter m_outputMeter;
     juce::TextButton m_guideButton;
+    juce::TextButton m_tunerButton;
 
     std::unique_ptr<IconButton> m_previous;
     std::unique_ptr<IconButton> m_next;

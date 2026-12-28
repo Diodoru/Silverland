@@ -35,8 +35,8 @@ Knob::Knob(State& state, Parameter parameter, const char* help)
 }
 
 SceneKnob::SceneKnob(State& state, Parameter parameter, const char* help, float centreX,
-                     float centreY, float radius)
-    : Knob(state, parameter, help), m_radius(radius) {
+                     float centreY, float radius, Body body)
+    : Knob(state, parameter, help), m_radius(radius), m_body(body) {
     setBounds(around(centreX, centreY, radius + 4));
 }
 
@@ -57,11 +57,16 @@ void SceneKnob::paint(juce::Graphics& graphics) {
                            centre.getPointOnCircumference(to * m_radius, angle)},
                           thickness);
     };
-    // A groove filled with black paint across the skirt and the cap, white across the black ring.
-    const float width = m_radius * 0.10f;
-    mark(0.73f, 0.97f, width, juce::Colour(0xff0c0e12));
-    mark(0.16f, 0.52f, width, juce::Colour(0xff0c0e12));
-    mark(0.57f, 0.70f, width, juce::Colours::white);
+    if (m_body == Body::plastic) {
+        mark(0.28f, 0.90f, m_radius * 0.13f, juce::Colour(0xfff1efe6));
+    } else {
+        // A groove filled with black paint across the skirt and the cap, white across the black
+        // ring.
+        const float width = m_radius * 0.10f;
+        mark(0.73f, 0.97f, width, juce::Colour(0xff0c0e12));
+        mark(0.16f, 0.52f, width, juce::Colour(0xff0c0e12));
+        mark(0.57f, 0.70f, width, juce::Colours::white);
+    }
     if (isMouseOverOrDragging() && isEnabled()) {
         graphics.setColour(juce::Colours::white.withAlpha(0.16f));
         graphics.drawEllipse(
@@ -104,39 +109,38 @@ void Fader::paint(juce::Graphics& graphics) {
 }
 
 SceneSwitch::SceneSwitch(State& state, Parameter parameter, const char* help,
-                         const juce::Image& pictureWhenOn, juce::Rectangle<float> area, float glow)
-    : Button(spec(parameter).name), m_on(pictureWhenOn), m_area(area), m_glow(glow),
+                         const juce::Image& pictureWhenOn, juce::Rectangle<float> area, float glow,
+                         juce::Rectangle<float> press)
+    : Button(spec(parameter).name), m_on(pictureWhenOn), m_area(area),
+      m_press(press.isEmpty() ? area : press), m_glow(glow),
       m_attachment(state, spec(parameter).id, *this) {
     setClickingTogglesState(true);
     setTooltip(juce::String(spec(parameter).name).toUpperCase() + "  -  " +
                juce::String::fromUTF8(help));
-    const auto bounds = area.expanded(glow);
     if (glow > 0)
-        m_light = Pictures::glowFrom(pictureWhenOn, bounds);
-    setBounds(bounds.toNearestInt());
+        m_light = Pictures::glowFrom(pictureWhenOn, area.expanded(glow));
+    setBounds(area.expanded(glow).getUnion(m_press).toNearestInt());
 }
 
 bool SceneSwitch::hitTest(int x, int y) {
-    return m_area.translated(-static_cast<float>(getX()), -static_cast<float>(getY()))
-        .contains(juce::Point<int>(x, y).toFloat());
+    return m_press.contains(juce::Point<int>(x + getX(), y + getY()).toFloat());
 }
 
 void SceneSwitch::paintButton(juce::Graphics& graphics, bool isHighlighted, bool) {
-    const auto offset = juce::AffineTransform::translation(-static_cast<float>(getX()),
-                                                           -static_cast<float>(getY()));
+    // In the points of the picture.
+    graphics.addTransform(juce::AffineTransform::translation(-static_cast<float>(getX()),
+                                                             -static_cast<float>(getY())));
     if (getToggleState()) {
         if (m_light.isValid()) {
             graphics.setOpacity(1.0f);
-            graphics.drawImage(m_light, getLocalBounds().toFloat());
+            graphics.drawImage(m_light, m_area.expanded(m_glow));
         } else {
-            const juce::Graphics::ScopedSaveState scope(graphics);
-            graphics.addTransform(offset);
             Pictures::drawPart(graphics, m_on, m_area);
         }
     }
     if (isHighlighted) {
         graphics.setColour(juce::Colours::white.withAlpha(0.10f));
-        graphics.fillRoundedRectangle(getLocalBounds().toFloat().reduced(m_glow), 5.0f);
+        graphics.fillRoundedRectangle(m_press, 5.0f);
     }
 }
 

@@ -48,6 +48,7 @@ struct Label {
     int weight = FW_SEMIBOLD;
     bool isLeft = false;
     const wchar_t* font = L"Bahnschrift";
+    float degrees = 0; // clockwise
 };
 
 struct Mask {
@@ -76,16 +77,20 @@ Mask print(int width, int height, float scale, const std::vector<Label>& labels,
     SetTextColor(context, RGB(255, 255, 255));
 
     for (const Label& label : labels) {
-        const HFONT font =
-            CreateFontW(-static_cast<int>(std::lround(label.size * scale)), 0, 0, 0, label.weight,
-                        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                        ANTIALIASED_QUALITY, DEFAULT_PITCH, label.font);
+        const HFONT font = CreateFontW(
+            -static_cast<int>(std::lround(label.size * scale)), 0,
+            static_cast<int>(-10 * label.degrees), static_cast<int>(-10 * label.degrees),
+            label.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH, label.font);
         const HGDIOBJ formerFont = SelectObject(context, font);
         SetTextAlign(context, (label.isLeft ? TA_LEFT : TA_CENTER) | TA_BASELINE);
         SetTextCharacterExtra(context, static_cast<int>(std::lround(0.06f * label.size * scale)));
-        TextOutW(context, static_cast<int>(std::lround(label.x * scale)),
-                 static_cast<int>(std::lround((label.y + 0.36f * label.size) * scale)), label.text,
-                 static_cast<int>(wcslen(label.text)));
+        // From the middle of the letters down to their baseline.
+        const float angle = label.degrees * std::numbers::pi_v<float> / 180;
+        const float down = 0.36f * label.size;
+        TextOutW(context, static_cast<int>(std::lround((label.x - down * std::sin(angle)) * scale)),
+                 static_cast<int>(std::lround((label.y + down * std::cos(angle)) * scale)),
+                 label.text, static_cast<int>(wcslen(label.text)));
         SelectObject(context, formerFont);
         DeleteObject(font);
     }
@@ -180,6 +185,82 @@ void drawAmpMarks(HDC context, float scale) {
     using namespace scene::amp;
     for (const float x : knobX)
         scaleMarks(context, scale, x, knobY, knobRadius + 6.5f, 1.15f);
+}
+
+/// A word along a circle, one letter at a time. `middle` in degrees from the top, clockwise; a
+/// smile runs the other way, along the bottom.
+void bend(std::vector<Label>& labels, scene::Point centre, float radius, float middle, float step,
+          float size, const std::vector<const wchar_t*>& letters, bool isSmile) {
+    for (std::size_t i = 0; i < letters.size(); ++i) {
+        const float place =
+            (static_cast<float>(i) - static_cast<float>(letters.size() - 1) / 2) * step;
+        const float degrees = middle + (isSmile ? -place : place);
+        const float angle = degrees * std::numbers::pi_v<float> / 180;
+        labels.push_back({centre.x + radius * std::sin(angle), centre.y - radius * std::cos(angle),
+                          size, letters[i], FW_BOLD, false, L"Bahnschrift",
+                          isSmile ? degrees - 180 : degrees});
+    }
+}
+
+std::vector<Label> pedalLabels() {
+    using namespace scene::pedals;
+    std::vector<Label> labels;
+    const auto under = [&](scene::Point knob, float down, float size, const wchar_t* text) {
+        labels.push_back({knob.x, knob.y + down, size, text, FW_BOLD});
+    };
+    under(compressorKnobs[0], 31, 8.5f, L"output");
+    under(compressorKnobs[1], 31, 8.5f, L"sensitivity");
+    labels.push_back({compressorFoot.x, 424, 21.0f, L"red comp", FW_BOLD, false, L"Segoe Script"});
+
+    constexpr std::array<const wchar_t*, 4> drive{L"DRIVE", L"ACCENT", L"TONE", L"LEVEL"};
+    for (std::size_t i = 0; i < drive.size(); ++i)
+        under(overdriveKnobs[i], 35, 10.5f, drive[i]);
+    labels.push_back({overdriveSwitch.x - 33, overdriveSwitch.y, 9.5f, L"JAZZ", FW_BOLD});
+    labels.push_back({overdriveSwitch.x + 35, overdriveSwitch.y, 9.5f, L"ROCK", FW_BOLD});
+    labels.push_back(
+        {427, overdriveSwitch.y, 13.0f, L"SILVER LAKE", FW_BLACK, false, L"Arial Narrow"});
+
+    under(fuzzKnobs[0], -43, 10.0f, L"VOLUME");
+    under(fuzzKnobs[1], -43, 10.0f, L"FUZZ");
+    bend(labels, fuzz, 118, 180, 13.5f, 27.0f,
+         {L"R", L"O", L"U", L"N", L"D", L" ", L"F", L"U", L"Z", L"Z"}, true);
+    bend(labels, fuzz, 126, 0, 6.2f, 10.0f,
+         {L"S", L"I", L"L", L"V", L"E", L"R", L"L", L"A", L"N", L"D"}, false);
+
+    under(chorusKnobs[0], 31, 9.0f, L"RATE");
+    under(chorusKnobs[1], 31, 9.0f, L"DEPTH");
+    labels.push_back({985, 388, 20.0f, L"Chorus", FW_BOLD, false, L"Bahnschrift"});
+    return labels;
+}
+
+void drawPedalMarks(HDC context, float scale) {
+    using namespace scene::pedals;
+    // The black frame around the controls of the overdrive.
+    const float left = overdrive[0] + 9, right = overdrive[2] - 9;
+    const float top = overdrive[1] + 9, bottom = 450;
+    line(context, scale, left + 5, top, right - 5, top, 1.3f);
+    line(context, scale, left + 5, bottom, right - 5, bottom, 1.3f);
+    line(context, scale, left, top + 5, left, bottom - 5, 1.3f);
+    line(context, scale, right, top + 5, right, bottom - 5, 1.3f);
+    for (const auto& [x, y, turnX, turnY] :
+         {std::array{left, top, 1.0f, 1.0f}, std::array{right, top, -1.0f, 1.0f},
+          std::array{left, bottom, 1.0f, -1.0f}, std::array{right, bottom, -1.0f, -1.0f}})
+        for (int i = 0; i < 6; ++i) {
+            const auto at = [&](int k) {
+                const float angle = static_cast<float>(k) / 6 * std::numbers::pi_v<float> / 2;
+                return scene::Point{x + turnX * 5 * (1 - std::sin(angle)),
+                                    y + turnY * 5 * (1 - std::cos(angle))};
+            };
+            line(context, scale, at(i).x, at(i).y, at(i + 1).x, at(i + 1).y, 1.3f);
+        }
+    // A thin line under the knobs of the chorus, and marks around them.
+    for (const scene::Point knob : chorusKnobs)
+        for (int i = 0; i <= 10; ++i) {
+            const float angle =
+                (-135.0f + 27.0f * static_cast<float>(i)) * std::numbers::pi_v<float> / 180;
+            dot(context, scale, knob.x + 25.5f * std::sin(angle), knob.y - 25.5f * std::cos(angle),
+                0.9f);
+        }
 }
 
 std::vector<Label> rackLabels() {
@@ -386,6 +467,36 @@ private:
             definitions.emplace_back(name, text.str());
         };
         definitions.emplace_back(scene, "1");
+        const auto definePoints = [&](const char* name, const auto& points) {
+            std::ostringstream text;
+            text << std::fixed;
+            for (std::size_t i = 0; i < points.size(); ++i)
+                text << (i == 0 ? "" : ",") << "float2(" << points[i].x << "," << points[i].y
+                     << ")";
+            definitions.emplace_back(name, text.str());
+        };
+        defineAll("COMPRESSOR", scene::pedals::compressor);
+        definePoints("COMPRESSOR_KNOBS", scene::pedals::compressorKnobs);
+        define("COMPRESSOR_KNOB_RADIUS", scene::pedals::compressorKnobRadius);
+        definePoint("COMPRESSOR_LED", scene::pedals::compressorLed);
+        definePoint("COMPRESSOR_FOOT", scene::pedals::compressorFoot);
+        defineAll("OVERDRIVE", scene::pedals::overdrive);
+        definePoints("OVERDRIVE_KNOBS", scene::pedals::overdriveKnobs);
+        define("OVERDRIVE_KNOB_RADIUS", scene::pedals::overdriveKnobRadius);
+        definePoint("OVERDRIVE_SWITCH", scene::pedals::overdriveSwitch);
+        definePoint("OVERDRIVE_LED", scene::pedals::overdriveLed);
+        definePoint("OVERDRIVE_FOOT", scene::pedals::overdriveFoot);
+        definePoint("FUZZ", scene::pedals::fuzz);
+        define("FUZZ_RADIUS", scene::pedals::fuzzRadius);
+        definePoints("FUZZ_KNOBS", scene::pedals::fuzzKnobs);
+        define("FUZZ_KNOB_RADIUS", scene::pedals::fuzzKnobRadius);
+        definePoint("FUZZ_LED", scene::pedals::fuzzLed);
+        definePoint("FUZZ_FOOT", scene::pedals::fuzzFoot);
+        defineAll("CHORUS", scene::pedals::chorus);
+        definePoints("CHORUS_KNOBS", scene::pedals::chorusKnobs);
+        define("CHORUS_KNOB_RADIUS", scene::pedals::chorusKnobRadius);
+        definePoint("CHORUS_LED", scene::pedals::chorusLed);
+        defineAll("CHORUS_FOOT", scene::pedals::chorusFoot);
         define("KNOB_RADIUS", scene::amp::knobRadius);
         define("KNOB_Y", scene::amp::knobY);
         defineAll("KNOB_X", scene::amp::knobX);
@@ -550,7 +661,9 @@ struct Shot {
     bool isCutOut;
 };
 
-constexpr std::array<Shot, 7> shots{{
+constexpr std::array<Shot, 9> shots{{
+    {"SCENE_PEDALS", L"pedals-off", scene::width, scene::height, false, false},
+    {"SCENE_PEDALS", L"pedals-on", scene::width, scene::height, true, false},
     {"SCENE_AMP", L"amp-off", scene::width, scene::height, false, false},
     {"SCENE_AMP", L"amp-on", scene::width, scene::height, true, false},
     {"SCENE_CAB", L"cab", scene::width, scene::height, false, false},
@@ -573,13 +686,14 @@ int run(const std::wstring& wanted, const std::wstring& folder, int samples, flo
 
         constexpr float inkScale = 5.0f;
         const std::string scene = shot.scene;
-        const Mask ink = scene == "SCENE_AMP"    ? print(static_cast<int>(scene::width * inkScale),
-                                                         static_cast<int>(scene::height * inkScale),
-                                                         inkScale, ampLabels(), drawAmpMarks)
-                         : scene == "SCENE_RACK" ? print(static_cast<int>(scene::width * inkScale),
-                                                         static_cast<int>(scene::height * inkScale),
-                                                         inkScale, rackLabels(), drawRackMarks)
-                                                 : print(16, 16, 1.0f, {});
+        const auto printed = [&](const std::vector<Label>& labels, const Drawing& marks) {
+            return print(static_cast<int>(scene::width * inkScale),
+                         static_cast<int>(scene::height * inkScale), inkScale, labels, marks);
+        };
+        const Mask ink = scene == "SCENE_AMP"      ? printed(ampLabels(), drawAmpMarks)
+                         : scene == "SCENE_RACK"   ? printed(rackLabels(), drawRackMarks)
+                         : scene == "SCENE_PEDALS" ? printed(pedalLabels(), drawPedalMarks)
+                                                   : print(16, 16, 1.0f, {});
         constexpr float logoScale = 4.0f;
         const Mask letters =
             print(static_cast<int>(420 * logoScale), static_cast<int>(130 * logoScale), logoScale,

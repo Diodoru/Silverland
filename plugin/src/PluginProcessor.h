@@ -54,6 +54,9 @@ public:
     juce::AudioProcessorValueTreeState& parameters() { return m_parameters; }
     PresetLibrary& presets() { return m_presets; }
 
+    static constexpr float lowestFork = 425.0f;
+    static constexpr float highestFork = 455.0f;
+
     /// Loudest levels since the last call. 1 is full scale.
     struct Levels {
         float input; // after the input knob
@@ -67,14 +70,22 @@ public:
     /// The tempo of the host, or 0 if it does not give any.
     double tempo() const noexcept { return m_tempo.load(std::memory_order_relaxed); }
 
-    /// The last size of the window, kept in the project.
+    /// The tuner listens to the guitar before the pedals, and may silence the output meanwhile.
+    void setTuner(bool isOpen, bool isSilent) noexcept;
+    /// Copies the last `seconds` of the guitar. Returns the sample rate, or 0 if there is not
+    /// enough yet.
+    double copyGuitar(std::vector<float>& destination, double seconds);
+
+    /// The last size of the window, and the A of the tuner in hertz, kept in the project.
     std::atomic<int> editorWidth{0};
+    std::atomic<float> tuningFork{440.0f};
 
 private:
     silverland::Panel panel() const noexcept;
     void timerCallback() override;
     void updateControls() noexcept;
     void raiseCurtain() noexcept;
+    void remember(std::span<const float> guitar) noexcept;
     void processStereo(std::span<float> left, std::span<float> right) noexcept;
 
     juce::AudioProcessorValueTreeState m_parameters;
@@ -83,6 +94,7 @@ private:
 
     silverland::SmoothedGain m_inputTrim;
     silverland::FaultGuard m_inputGuard;
+    silverland::PedalBoard m_pedals;
     silverland::Amplifier m_amplifier;
     silverland::FaultGuard m_guard;
     CabinetSlot m_cabinet;
@@ -95,6 +107,19 @@ private:
     float m_curtainGain = 1.0f;
     bool m_soundIsChanging = false;
     silverland::SmoothedGain m_output;
+
+    /// What the tuner hears: a ring written by the audio thread and read by the window. Longer than
+    /// what is read at once, so that the writer never catches up with the reader.
+    static constexpr std::size_t guitarLength = std::size_t{1} << 16;
+    std::vector<std::atomic<float>> m_guitar = std::vector<std::atomic<float>>(guitarLength);
+    std::atomic<std::size_t> m_guitarWritten{0};
+    std::atomic<bool> m_tunerIsOpen{false};
+    // For the window only.
+    std::size_t m_guitarStart = 0;
+    std::size_t m_guitarRead = 0;
+    int m_readsWithoutSound = 0;
+    std::atomic<bool> m_tunerIsSilent{false};
+    silverland::SmoothedGain m_tunerGain;
 
     int m_maximumBlockSize = 0;
     std::vector<float> m_right; // when the output is mono

@@ -17,6 +17,8 @@ public:
     const juce::Image& rackOn() { return get(4); }
     const juce::Image& microphone() { return get(5); }
     const juce::Image& fader() { return get(6); }
+    const juce::Image& pedalsOff() { return get(7); }
+    const juce::Image& pedalsOn() { return get(8); }
 
     /// Draws the part of a picture that belongs at `area`, where it belongs.
     static void drawPart(juce::Graphics& graphics, const juce::Image& picture,
@@ -27,7 +29,7 @@ public:
                                               juce::Rectangle<float> area);
 
 private:
-    static constexpr std::size_t count = 7;
+    static constexpr std::size_t count = 9;
     const juce::Image& get(std::size_t index);
 
     std::array<juce::Image, count> m_images;

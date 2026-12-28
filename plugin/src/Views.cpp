@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tuple>
+#include <utility>
 
 using silverland::Parameter;
 using silverland::spec;
@@ -32,6 +33,76 @@ void View::paint(juce::Graphics& graphics) {
 
 void View::showValue(juce::Slider& slider) {
     slider.setPopupDisplayEnabled(true, true, this);
+}
+
+// ------------------------------------------------------------------------------------------------
+
+PedalView::PedalView(PluginProcessor& processor, Pictures& pictures) : View(pictures.pedalsOff()) {
+    using namespace scene::pedals;
+    using Body = SceneKnob::Body;
+    auto& state = processor.parameters();
+    const auto knob = [&](Parameter parameter, scene::Point place, float radius, Body body,
+                          const char* help) {
+        showValue(make<SceneKnob>(state, parameter, help, place.x, place.y, radius, body));
+    };
+    const auto foot = [&](Parameter parameter, scene::Point led, juce::Rectangle<float> press,
+                          const char* help) {
+        make<SceneSwitch>(state, parameter, help, pictures.pedalsOn(), square(led, 7), 16.0f,
+                          press);
+    };
+
+    foot(Parameter::compressorOn, compressorLed, square(compressorFoot, 26),
+         "Égalise les notes et les fait durer. Pour un clean qui claque ou un solo qui tient.");
+    knob(Parameter::compressorOutput, compressorKnobs[0], compressorKnobRadius, Body::plastic,
+         "Volume de la pédale. Vers 3, à peu près aussi fort que sans elle.");
+    knob(Parameter::compressorSensitivity, compressorKnobs[1], compressorKnobRadius, Body::plastic,
+         "Force de l'effet. À droite, les notes douces remontent et tout dure plus longtemps.");
+
+    foot(Parameter::driveOn, overdriveLed, square(overdriveFoot, 26),
+         "Saturation chaude, d'à peine sale à très chantante. Circuit de la Dumbloid, ancêtre "
+         "probable "
+         "de la Bigger Bloom.");
+    constexpr std::array<std::pair<Parameter, const char*>, 4> drive{{
+        {Parameter::driveDrive,
+         "Saturation. Tout à gauche, il faut monter LEVEL pour garder le volume."},
+        {Parameter::driveAccent,
+         "Mordant. À droite, l'attaque ressort et le son se durcit un peu."},
+        {Parameter::driveTone, "Aigus. À gauche, rond ; à droite, brillant."},
+        {Parameter::driveLevel, "Volume. Pousse-le pour faire saturer l'ampli à son tour."},
+    }};
+    for (std::size_t i = 0; i < drive.size(); ++i)
+        knob(drive[i].first, overdriveKnobs[i], overdriveKnobRadius, Body::turned, drive[i].second);
+    make<SceneSwitch>(
+        state, Parameter::driveRock,
+        "Jazz, à gauche : plus doux et plus sombre. Rock, à droite : plus franc.",
+        pictures.pedalsOn(),
+        juce::Rectangle<float>(42, 28).withCentre({overdriveSwitch.x, overdriveSwitch.y}));
+
+    foot(Parameter::fuzzOn, fuzzLed, square(fuzzFoot, 28),
+         "La fuzz ronde des années 60. Joue doucement, ou baisse ta guitare : elle s'amincit.");
+    knob(Parameter::fuzzVolume, fuzzKnobs[0], fuzzKnobRadius, Body::plastic,
+         "Volume. Vers 6, à peu près aussi fort que sans elle.");
+    knob(Parameter::fuzzFuzz, fuzzKnobs[1], fuzzKnobRadius, Body::plastic,
+         "Épaisseur. À droite, le son devient carré et dure sans fin.");
+
+    foot(Parameter::chorusOn, chorusLed, rectangleOf(chorusFoot),
+         "Double la guitare avec une copie qui ondule : large et liquide. Appuie sur le "
+         "caoutchouc.");
+    knob(Parameter::chorusRate, chorusKnobs[0], chorusKnobRadius, Body::plastic,
+         "Vitesse de l'ondulation.");
+    knob(Parameter::chorusDepth, chorusKnobs[1], chorusKnobRadius, Body::plastic,
+         "Profondeur de l'ondulation. À fond, le son tangue.");
+}
+
+void PedalView::paint(juce::Graphics& graphics) {
+    View::paint(graphics);
+    // Where the two loose ends go.
+    graphics.setFont(Theme::label(9.5f));
+    graphics.setColour(Theme::white.withAlpha(0.8f));
+    graphics.drawText("GUITARE", juce::Rectangle<int>(3, 384, 50, 14),
+                      juce::Justification::centred);
+    graphics.drawText("AMPLI", juce::Rectangle<int>(1072, 356, 46, 14),
+                      juce::Justification::centred);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -304,8 +375,8 @@ void RackView::refresh(const PluginProcessor::Levels& levels) {
     }
 
     juce::String shown;
-    for (std::size_t i = static_cast<std::size_t>(Parameter::echoOn);
-         i < silverland::parameterCount; ++i)
+    for (auto i = static_cast<std::size_t>(Parameter::echoOn);
+         i <= static_cast<std::size_t>(Parameter::spaceMix); ++i)
         shown << value(static_cast<Parameter>(i)) << ' ';
     shown << m_processor.tempo();
     // The tap button beats with the echo.

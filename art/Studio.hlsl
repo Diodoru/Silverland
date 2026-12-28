@@ -23,6 +23,8 @@ SamplerState linearClamp : register(s0);
 #define SCALE 15.0
 #elif defined(SCENE_FADER)
 #define SCALE 20.0
+#elif defined(SCENE_PEDALS)
+#define SCALE 22.0
 #else
 #define SCALE 14.0
 #endif
@@ -32,6 +34,8 @@ SamplerState linearClamp : register(s0);
 #define SCENE_HEIGHT 42
 #elif defined(SCENE_CAB)
 #define SCENE_HEIGHT 74
+#elif defined(SCENE_PEDALS)
+#define SCENE_HEIGHT 15
 #else
 #define SCENE_HEIGHT 58
 #endif
@@ -68,6 +72,15 @@ static const float PI = 3.14159265;
 #define MESH 27
 #define BLACK_METAL 28
 #define FADER_CAP 29
+#define FLOOR 30
+#define RED_PAINT 31
+#define SILVER_PAINT 32
+#define TEAL_PAINT 33
+#define BLUE_PAINT 34
+#define PAD 35
+#define LED 36
+#define RED_TIP 37
+#define PATCH_CABLE 38
 
 // ------------------------------------------------------------------------------------------------
 // Chance.
@@ -506,6 +519,253 @@ void addRack(inout float2 scene, float3 p) {
 
 #endif
 
+#if defined(SCENE_PEDALS)
+
+// The pedals lie on the floor and the camera looks down on them: z goes up, y away from the player.
+// Their top is the plane z = 0.
+static const float floorZ = -3.6;
+static const float2 compressorKnobs[2] = {COMPRESSOR_KNOBS};
+static const float2 overdriveKnobs[4] = {OVERDRIVE_KNOBS};
+static const float2 fuzzKnobs[2] = {FUZZ_KNOBS};
+static const float2 chorusKnobs[2] = {CHORUS_KNOBS};
+static const float compressorEdges[4] = {COMPRESSOR};
+static const float overdriveEdges[4] = {OVERDRIVE};
+static const float chorusEdges[4] = {CHORUS};
+static const float chorusFoot[4] = {CHORUS_FOOT};
+
+/// A box from the floor to the plane z = 0. Returns its distance.
+float pedalBox(float3 p, float edges[4], float r) {
+    float2 low = toWorld(float2(edges[0], edges[3]));
+    float2 high = toWorld(float2(edges[2], edges[1]));
+    float3 centre = float3((low + high) / 2, floorZ / 2);
+    return roundBox(p - centre, float3((high - low) / 2, -floorZ / 2 - 0.05), r);
+}
+
+/// A black plastic knob, fluted, with a flat top.
+void addPlasticKnob(inout float2 scene, float3 p, float r, float height, bool hasSkirt) {
+    float bound = length(p.xy) - 1.4 * r;
+    if (bound > 0.6 || p.z > height + 1) {
+        add(scene, max(bound, p.z - height - 0.4), KNOB_BODY);
+        return;
+    }
+    float angle = atan2(p.y, p.x);
+    float flutes = 0.035 * r * smoothstep(0.2, 0.9, abs(sin(9 * angle)));
+    float body = disc(p - float3(0, 0, height / 2), r * (hasSkirt ? 0.80 : 1.0) - flutes,
+                      height / 2, 0.10);
+    // Its top is slightly hollow.
+    body = max(body, -(length(p - float3(0, 0, height + 9 * r)) - 9.03 * r));
+    add(scene, body * 0.85, KNOB_BODY);
+    if (hasSkirt)
+        add(scene, disc(p - float3(0, 0, 0.16), 1.06 * r, 0.16, 0.08), KNOB_BODY);
+}
+
+/// A footswitch: a washer, a nut, a threaded neck and a round button.
+void addFootswitch(inout float2 scene, float3 p) {
+    float bound = max(length(p.xy) - 1.3, p.z - 2.4);
+    if (bound > 0.6) {
+        add(scene, bound, CHROME);
+        return;
+    }
+    add(scene, disc(p - float3(0, 0, 0.04), 1.02, 0.05, 0.02), CHROME);
+    float2 q = abs(p.xy);
+    float hexagon = max(q.x * 0.866 + q.y * 0.5, q.y) - 0.80;
+    add(scene, max(hexagon, abs(p.z - 0.24) - 0.17) - 0.03, CHROME);
+    float thread = 0.03 * abs(frac(p.z * 9) - 0.5);
+    add(scene, disc(p - float3(0, 0, 0.75), 0.60 - thread, 0.42, 0.05), CHROME);
+    // The button is a dome.
+    float dome = max(length(p - float3(0, 0, 0.95)) - 0.92, length(p.xy) - 0.52);
+    add(scene, max(dome, 1.0 - p.z), CHROME);
+}
+
+void addLed(inout float2 scene, float3 p) {
+    add(scene, max(disc(p - float3(0, 0, 0.08), 0.34, 0.10, 0.05), -(length(p.xy) - 0.23)), CHROME);
+    add(scene, max(length(p - float3(0, 0, 0.10)) - 0.23, -p.z), LED);
+}
+
+/// A jack in the side of a pedal and the plug in it. `way` points away from the pedal, on the floor.
+void addPlug(inout float2 scene, float3 p, float2 position, float2 way) {
+    float3 at = float3(toWorld(position), -1.9);
+    float3 q = p - at;
+    float along = dot(q.xy, way);
+    float2 across = float2(dot(q.xy, float2(-way.y, way.x)), q.z);
+    float r = length(across);
+    float bound = max(r - 0.8, max(along - 3.0, -along - 0.6));
+    if (bound > 0.8) {
+        add(scene, bound, CHROME);
+        return;
+    }
+    float2 d = abs(float2(r, along - 0.12)) - float2(0.70, 0.14);
+    add(scene, length(max(d, 0)) + min(max(d.x, d.y), 0) - 0.03, CHROME);
+    d = abs(float2(r, along - 0.95)) - float2(0.50, 0.72) + 0.08;
+    add(scene, length(max(d, 0)) + min(max(d.x, d.y), 0) - 0.08, CHROME);
+    d = abs(float2(r, along - 2.05)) - float2(0.36 - 0.05 * abs(sin(9 * along)), 0.50) + 0.08;
+    add(scene, (length(max(d, 0)) + min(max(d.x, d.y), 0) - 0.08) * 0.9, RUBBER);
+}
+
+/// A flat plug, for the narrow gaps: the cable leaves it sideways.
+void addFlatPlug(inout float2 scene, float3 p, float2 position, float2 way) {
+    float3 q = p - float3(toWorld(position), -1.9);
+    float bound = box(q - float3(way * 1.0, 0), float3(1.4, 1.4, 0.8));
+    if (bound > 0.8) {
+        add(scene, bound, CHROME);
+        return;
+    }
+    float along = dot(q.xy, way);
+    float r = length(float2(dot(q.xy, float2(-way.y, way.x)), q.z));
+    float2 d = abs(float2(r, along - 0.12)) - float2(0.70, 0.14);
+    add(scene, length(max(d, 0)) + min(max(d.x, d.y), 0) - 0.03, CHROME);
+    // Slightly domed: a flat one would mirror a single lamp from edge to edge.
+    float3 cap = q - float3(way * 1.15, 0);
+    add(scene, max(disc(cap, 0.86, 0.46, 0.12), length(cap + float3(0, 0, 1.14)) - 1.6), CHROME);
+    // The way out for the cable, away from the player.
+    float3 neck = q - float3(way * 1.15 + float2(0, 1.0), 0);
+    add(scene, capsule(neck, float3(0, -0.2, 0), float3(0, 0.45, 0), 0.38, 0.34), RUBBER);
+}
+
+/// A cable that lies on the floor, along a Bezier curve given in points. It rises to the plugs at
+/// both ends.
+void addPatch(inout float2 scene, float3 p, float2 a, float2 b, float2 c, float2 d) {
+    float2 low = toWorld(float2(min(min(a.x, b.x), min(c.x, d.x)), max(max(a.y, b.y), max(c.y, d.y))));
+    float2 high = toWorld(float2(max(max(a.x, b.x), max(c.x, d.x)), min(min(a.y, b.y), min(c.y, d.y))));
+    float3 centre = float3((low + high) / 2, -2.4);
+    float bound = box(p - centre, float3((high - low) / 2 + 0.4, 1.2));
+    if (bound > 0.7) {
+        add(scene, bound, PATCH_CABLE);
+        return;
+    }
+    float nearest = 1e3;
+    float3 previous = 0;
+    [loop] for (int i = 0; i <= 18; ++i) {
+        float t = i / 18.0;
+        float s = 1 - t;
+        float2 flat = s * s * s * a + 3 * s * s * t * b + 3 * s * t * t * c + t * t * t * d;
+        float height = lerp(-1.9, floorZ + 0.31, smoothstep(0, 0.22, t) * smoothstep(0, 0.22, s));
+        float3 here = float3(toWorld(flat), height);
+        if (i > 0)
+            nearest = min(nearest, capsule(p, previous, here, 0.30, 0.30));
+        previous = here;
+    }
+    add(scene, nearest, PATCH_CABLE);
+}
+
+void addPedals(inout float2 scene, float3 p) {
+    add(scene, p.z - floorZ, FLOOR);
+    if (p.z > 3.4) {
+        scene.x = min(scene.x, p.z - 2.6);
+        return;
+    }
+
+    // The little red box.
+    float body = pedalBox(p, compressorEdges, 0.42);
+    add(scene, body, RED_PAINT);
+    if (body < 3) {
+        [loop] for (int i = 0; i < 2; ++i)
+            addPlasticKnob(scene, p - float3(toWorld(compressorKnobs[i]), 0),
+                           COMPRESSOR_KNOB_RADIUS / SCALE, 1.35, false);
+        addLed(scene, p - float3(toWorld(COMPRESSOR_LED), 0));
+        addFootswitch(scene, p - float3(toWorld(COMPRESSOR_FOOT), 0));
+    } else {
+        scene.x = min(scene.x, body - 2.2);
+    }
+
+    // The silver one, wider than it is high.
+    body = pedalBox(p, overdriveEdges, 0.38);
+    add(scene, body, SILVER_PAINT);
+    if (body < 3) {
+        float3 nearest = 1e3;
+        [loop] for (int j = 0; j < 4; ++j) {
+            float3 q = p - float3(toWorld(overdriveKnobs[j]), 0);
+            if (abs(q.x) < abs(nearest.x))
+                nearest = q;
+        }
+        addKnob(scene, nearest, OVERDRIVE_KNOB_RADIUS / SCALE);
+        // Its switch lies on its side, with a red tip.
+        float3 lever = p - float3(toWorld(OVERDRIVE_SWITCH), 0);
+        float side = isLit != 0 ? 1 : -1;
+        add(scene, disc(lever - float3(0, 0, 0.10), 0.46, 0.12, 0.05), CHROME);
+        add(scene, capsule(lever, float3(0, 0, 0.2), float3(side * 0.42, 0, 0.95), 0.13, 0.17), CHROME);
+        add(scene, capsule(lever, float3(side * 0.34, 0, 0.80), float3(side * 0.58, 0, 1.22), 0.22, 0.26),
+            RED_TIP);
+        addLed(scene, p - float3(toWorld(OVERDRIVE_LED), 0));
+        addFootswitch(scene, p - float3(toWorld(OVERDRIVE_FOOT), 0));
+    } else {
+        scene.x = min(scene.x, body - 2.2);
+    }
+
+    // The round one: the foot of a microphone stand, as the story goes.
+    float3 f = p - float3(toWorld(FUZZ), 0);
+    float radius = FUZZ_RADIUS / SCALE;
+    float edge = length(f.xy);
+    float slope = radius - 0.10 + 0.16 * saturate(-f.z);
+    float2 d = float2(edge - slope, abs(f.z - floorZ / 2) + floorZ / 2) + 0.55;
+    float plate = min(max(d.x, d.y), 0) + length(max(d, 0)) - 0.55;
+    // A step around the edge.
+    plate = max(plate, -max(abs(edge - (radius - 1.05)) - 0.05, -f.z - 0.05));
+    add(scene, plate * 0.9, TEAL_PAINT);
+    if (plate < 3) {
+        [loop] for (int k = 0; k < 2; ++k)
+            addPlasticKnob(scene, p - float3(toWorld(fuzzKnobs[k]), 0), FUZZ_KNOB_RADIUS / SCALE, 1.55,
+                           true);
+        addLed(scene, p - float3(toWorld(FUZZ_LED), 0));
+        addFootswitch(scene, p - float3(toWorld(FUZZ_FOOT), 0));
+    } else {
+        scene.x = min(scene.x, plate - 2.2);
+    }
+
+    // The blue compact: its lower half is a pedal covered with rubber, held by a screw.
+    body = pedalBox(p, chorusEdges, 0.35);
+    if (body < 1) {
+        float hinge = toWorld(float2(0, chorusFoot[1] - 8)).y;
+        body = max(body, -max(abs(p.y - hinge) - 0.05, -p.z - 0.12));
+    }
+    add(scene, body, BLUE_PAINT);
+    if (body < 3) {
+        [loop] for (int m = 0; m < 2; ++m)
+            addPlasticKnob(scene, p - float3(toWorld(chorusKnobs[m]), 0), CHORUS_KNOB_RADIUS / SCALE,
+                           1.0, false);
+        addLed(scene, p - float3(toWorld(CHORUS_LED), 0));
+        float2 low = toWorld(float2(chorusFoot[0], chorusFoot[3]));
+        float2 high = toWorld(float2(chorusFoot[2], chorusFoot[1]));
+        float3 pad = p - float3((low + high) / 2, 0);
+        add(scene, roundBox(pad, float3((high - low) / 2, 0.14), 0.10), PAD);
+        float3 screw = p - float3(toWorld(float2(985, 410)), 0);
+        float knurl = 0.02 * abs(sin(16 * atan2(screw.y, screw.x)));
+        add(scene, disc(screw - float3(0, 0, 0.20), 0.40 - knurl, 0.24, 0.05), BLACK_METAL);
+    } else {
+        scene.x = min(scene.x, body - 2.2);
+    }
+
+    // From the guitar to the amplifier.
+    float2 toLeft = float2(-1, 0), toRight = float2(1, 0), away = float2(0, 1);
+    float2 slantLeft = normalize(float2(-0.57, 0.82)), slantRight = normalize(float2(0.57, 0.82));
+    float2 fuzzIn = FUZZ + FUZZ_RADIUS * float2(slantLeft.x, -slantLeft.y);
+    float2 fuzzOut = FUZZ + FUZZ_RADIUS * float2(slantRight.x, -slantRight.y);
+    addPlug(scene, p, float2(compressorEdges[0], 412), toLeft);
+    addFlatPlug(scene, p, float2(compressorEdges[2], 412), toRight);
+    addPlug(scene, p, float2(290, overdriveEdges[1]), away);
+    addPlug(scene, p, float2(450, overdriveEdges[1]), away);
+    addPlug(scene, p, fuzzIn, slantLeft);
+    addPlug(scene, p, fuzzOut, slantRight);
+    addFlatPlug(scene, p, float2(chorusEdges[0], 384), toLeft);
+    addPlug(scene, p, float2(chorusEdges[2], 384), toRight);
+
+    float reach = 2.5 * SCALE;
+    float2 inEnd = fuzzIn + reach * float2(slantLeft.x, -slantLeft.y);
+    float2 outEnd = fuzzOut + reach * float2(slantRight.x, -slantRight.y);
+    addPatch(scene, p, float2(-120, 560), float2(-60, 560), float2(-90, 412),
+             float2(compressorEdges[0] - reach, 412));
+    float2 compressorOut = float2(compressorEdges[2] + 1.15 * SCALE, 412 - 1.35 * SCALE);
+    float2 chorusIn = float2(chorusEdges[0] - 1.15 * SCALE, 384 - 1.35 * SCALE);
+    addPatch(scene, p, compressorOut, compressorOut + float2(0, -170), float2(290, 140),
+             float2(290, overdriveEdges[1] - reach));
+    addPatch(scene, p, float2(450, overdriveEdges[1] - reach), float2(450, 170), float2(536, 150), inEnd);
+    addPatch(scene, p, outEnd, outEnd + float2(45, -70), chorusIn + float2(0, -150), chorusIn);
+    addPatch(scene, p, float2(chorusEdges[2] + reach, 384), float2(1180, 384), float2(1180, 300),
+             float2(1240, 260));
+}
+
+#endif
+
 #if defined(SCENE_MICROPHONE)
 
 // A dynamic microphone. The tip of its grille is at the point (70, 80) of the picture.
@@ -561,6 +821,8 @@ float2 map(float3 p) {
 #elif defined(SCENE_RACK)
     addRoom(scene, p);
     addRack(scene, p);
+#elif defined(SCENE_PEDALS)
+    addPedals(scene, p);
 #elif defined(SCENE_MICROPHONE)
     addMicrophone(scene, p);
 #elif defined(SCENE_FADER)
@@ -585,8 +847,13 @@ static const Lamp lamps[LAMP_COUNT] = {
     {float3(-95, 105, 190), float3(46, 0, 30), float3(-14, 40, -20), float3(1.0, 0.87, 0.72) * 15.0},
     // A narrow one on the right, colder, for the edges of the metal.
     {float3(125, 62, 62), float3(10, 0, -18), float3(0, 42, 0), float3(0.55, 0.74, 1.0) * 9.0},
+#if defined(SCENE_PEDALS)
+    // The blue light of the wall, which reaches the floor from the top of the picture.
+    {float3(0, 42, 13), float3(34, 0, 0), float3(0, 3, 5), float3(0.06, 0.26, 1.0) * 34.0},
+#else
     // Two warm pools of light on the wall, behind the gear.
     {float3(0, 128, -50), float3(85, 0, 0), float3(0, 0, 7), float3(1.0, 0.72, 0.44) * 13.0},
+#endif
 };
 
 /// The dark studio behind the camera, which the metal reflects.
@@ -777,6 +1044,13 @@ Surface describe(float3 p, float material, float3 view) {
                 if (length(p.xy - c) < length(p.xy - centre))
                     centre = c;
             }
+#elif defined(SCENE_PEDALS)
+        float2 centre = 1e3;
+        [loop] for (int i = 0; i < 4; ++i) {
+            float2 c = toWorld(overdriveKnobs[i]);
+            if (length(p.xy - c) < length(p.xy - centre))
+                centre = c;
+        }
 #else
         float2 centre = 0;
 #endif
@@ -794,6 +1068,11 @@ Surface describe(float3 p, float material, float3 view) {
         s.colour = 0.012;
         s.roughness = 0.32;
         s.shine = 0.05;
+#if defined(SCENE_PEDALS)
+        // Matt plastic, that shows its shape from above.
+        s.colour = 0.024;
+        s.roughness = 0.42;
+#endif
     } else if (id == RUBBER || id == HOLE) {
         s.colour = id == HOLE ? 0.004 : 0.015;
         s.roughness = 0.75;
@@ -901,6 +1180,65 @@ Surface describe(float3 p, float material, float3 view) {
         }
         s.normal = normalize(n + float3(0.06 * gaussian(), 0, 0));
     }
+
+#if defined(SCENE_PEDALS)
+    else if (id == FLOOR) {
+        // Dark oak boards, worn by the feet.
+        float board = floor((p.y + 100) / 6.4);
+        float edge = abs(frac((p.y + 100) / 6.4) - 0.5);
+        float3 q = float3(p.x + 37 * hash(float3(board, 1, 2)), p.y, 0);
+        float end = abs(frac(q.x / 58) - 0.5);
+        s.colour = wood(q * 0.8, float3(0.020, 0.009, 0.005), float3(0.125, 0.056, 0.027),
+                        board + 11 * floor(q.x / 58));
+        s.colour *= (smoothstep(0.5, 0.488, edge) * 0.9 + 0.1) *
+                    (smoothstep(0.5, 0.4985, end) * 0.9 + 0.1);
+        s.roughness = 0.26 + 0.22 * fractal(p * float3(0.5, 2.0, 1));
+        s.shine = 0.04;
+        s.normal = normalize(n + 0.016 * float3(gaussian(), gaussian(), 0));
+        // What the blue wall, just above the picture, leaves on the boards.
+        s.glow = float3(0.04, 0.24, 1.0) * (0.02 + 1.6 * dot(s.colour, 0.33)) *
+                 exp(-0.17 * max(33 - p.y, 0));
+    } else if (id == RED_PAINT || id == SILVER_PAINT || id == TEAL_PAINT || id == BLUE_PAINT) {
+        float ink = n.z > 0.5 ? inkAt(p) : 0;
+        // Powder paint is grainy; the hammered one has small hollows.
+        bool isHammered = id == TEAL_PAINT || id == SILVER_PAINT;
+        float size = isHammered ? 7.5 : 34;
+        float3 bump = float3(noise(p * size), noise(p * size + 9), 0.5) - 0.5;
+        s.normal = normalize(n + (isHammered ? 0.15 : 0.045) * bump);
+        float3 paint = id == RED_PAINT      ? float3(0.235, 0.010, 0.012)
+                       : id == SILVER_PAINT ? float3(0.42, 0.43, 0.44)
+                       : id == TEAL_PAINT   ? float3(0.006, 0.070, 0.077)
+                                            : float3(0.105, 0.265, 0.460);
+        float3 letters = id == RED_PAINT || id == TEAL_PAINT ? float3(0.92, 0.92, 0.89)
+                                                             : float3(0.003, 0.004, 0.007);
+        s.colour = lerp(paint * (0.92 + 0.16 * noise(p * size)), letters, ink);
+        s.metal = isHammered ? 0.42 * (1 - ink) : 0;
+        s.roughness = isHammered ? 0.34 : 0.30;
+        s.shine = 0.045;
+    } else if (id == PAD) {
+        // Black rubber, with fine ribs for the shoe.
+        s.colour = 0.018;
+        s.roughness = 0.62;
+        s.shine = 0.03;
+        s.normal = normalize(n + float3(0, 0.22 * sin(p.y * 24), 0) + 0.04 * (hash3(floor(p * 30)) - 0.5));
+    } else if (id == LED) {
+        s.colour = float3(0.16, 0.008, 0.008);
+        s.roughness = 0.10;
+        s.shine = 0.06;
+        if (isLit != 0)
+            s.glow = float3(1.0, 0.040, 0.028) * 5.0 * (0.35 + 0.65 * saturate(n.z));
+    } else if (id == RED_TIP) {
+        s.colour = float3(0.50, 0.020, 0.018);
+        s.roughness = 0.22;
+        s.shine = 0.05;
+    } else if (id == PATCH_CABLE) {
+        // A woven jacket, black and grey.
+        float weave = sin(p.x * 21 + p.y * 21) * sin(p.x * 21 - p.y * 21);
+        s.colour = lerp(0.016, 0.085, smoothstep(0.1, 0.5, weave));
+        s.roughness = 0.50;
+        s.shine = 0.035;
+    }
+#endif
 
     if (dot(s.normal, view) < 0.02)
         s.normal = normalize(s.normal + (0.03 - dot(s.normal, view)) * view);

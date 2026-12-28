@@ -20,6 +20,7 @@ void paintBox(juce::Graphics& graphics, juce::Rectangle<int> box) {
 Question::Question() {
     setSize(scene::width, scene::height);
     setWantsKeyboardFocus(true);
+    setFocusContainerType(FocusContainerType::keyboardFocusContainer);
     m_box = getLocalBounds().withSizeKeepingCentre(440, 208);
 
     m_name.setFont(Theme::text(17));
@@ -119,6 +120,7 @@ InputGuide::InputGuide(PluginProcessor& processor)
               "Le même que celui du haut de la fenêtre.") {
     setSize(scene::width, scene::height);
     setWantsKeyboardFocus(true);
+    setFocusContainerType(FocusContainerType::keyboardFocusContainer);
     m_box = getLocalBounds().withSizeKeepingCentre(700, 470);
     m_close.setButtonText(juce::String::fromUTF8("C'est réglé"));
     m_close.setBounds(m_box.getRight() - 176, m_box.getBottom() - 54, 150, 32);

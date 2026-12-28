@@ -48,6 +48,25 @@ void Panel::moveSpringsToTheRack(float formerSend, float formerReturn) noexcept 
     panel[Parameter::spaceMix] = std::min(5.0f, 12.3f * taper * std::exp2(send / 5 - 1));
 }
 
+PedalControls Panel::pedals() const noexcept SILVERLAND_NONBLOCKING {
+    const Panel& panel = *this;
+    return {.compressor = {.on = isOn(Parameter::compressorOn),
+                           .output = panel[Parameter::compressorOutput],
+                           .sensitivity = panel[Parameter::compressorSensitivity]},
+            .overdrive = {.on = isOn(Parameter::driveOn),
+                          .drive = panel[Parameter::driveDrive],
+                          .accent = panel[Parameter::driveAccent],
+                          .tone = panel[Parameter::driveTone],
+                          .level = panel[Parameter::driveLevel],
+                          .rock = isOn(Parameter::driveRock)},
+            .fuzz = {.on = isOn(Parameter::fuzzOn),
+                     .volume = panel[Parameter::fuzzVolume],
+                     .fuzz = panel[Parameter::fuzzFuzz]},
+            .chorus = {.on = isOn(Parameter::chorusOn),
+                       .rate = panel[Parameter::chorusRate],
+                       .depth = panel[Parameter::chorusDepth]}};
+}
+
 AmplifierControls Panel::amplifier() const noexcept SILVERLAND_NONBLOCKING {
     const Panel& panel = *this;
     return {.treble = panel[Parameter::treble],

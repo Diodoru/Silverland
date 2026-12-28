@@ -14,6 +14,43 @@ struct Point {
     float y;
 };
 
+/// The pedals on the floor, seen from above, in the order of the signal. The cables go from one to
+/// the next, from left to right.
+namespace pedals {
+/// Left, top, right, bottom.
+inline constexpr std::array<float, 4> compressor{50, 300, 186, 554};
+/// Output, sensitivity.
+inline constexpr std::array<Point, 2> compressorKnobs{{{86, 354}, {150, 354}}};
+inline constexpr float compressorKnobRadius = 18.0f;
+inline constexpr Point compressorLed{118, 326};
+inline constexpr Point compressorFoot{118, 500};
+
+inline constexpr std::array<float, 4> overdrive{244, 318, 496, 524};
+/// Drive, accent, tone, level.
+inline constexpr std::array<Point, 4> overdriveKnobs{
+    {{280, 368}, {340, 368}, {400, 368}, {460, 368}}};
+inline constexpr float overdriveKnobRadius = 23.0f;
+inline constexpr Point overdriveSwitch{302, 428};
+inline constexpr Point overdriveLed{366, 474};
+inline constexpr Point overdriveFoot{430, 488};
+
+inline constexpr Point fuzz{694, 430};
+inline constexpr float fuzzRadius = 152.0f;
+/// Volume, fuzz.
+inline constexpr std::array<Point, 2> fuzzKnobs{{{630, 380}, {758, 380}}};
+inline constexpr float fuzzKnobRadius = 29.0f;
+inline constexpr Point fuzzLed{694, 398};
+inline constexpr Point fuzzFoot{694, 462};
+
+inline constexpr std::array<float, 4> chorus{902, 286, 1068, 576};
+/// Rate, depth.
+inline constexpr std::array<Point, 2> chorusKnobs{{{940, 340}, {1030, 340}}};
+inline constexpr float chorusKnobRadius = 20.0f;
+inline constexpr Point chorusLed{985, 312};
+/// The whole lower half is the switch.
+inline constexpr std::array<float, 4> chorusFoot{912, 418, 1058, 566};
+} // namespace pedals
+
 /// The front panel of the amplifier.
 namespace amp {
 inline constexpr float knobRadius = 27.0f;

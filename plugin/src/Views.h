@@ -25,6 +25,8 @@ protected:
         auto& result = *control;
         addAndMakeVisible(result);
         m_controls.push_back(std::move(control));
+        // The Tab key follows the signal, and not the height of things.
+        result.setExplicitFocusOrder(static_cast<int>(m_controls.size()));
         return result;
     }
     /// Shows the value of a slider in a bubble next to it.
@@ -33,6 +35,13 @@ protected:
 private:
     const juce::Image m_background;
     std::vector<std::unique_ptr<juce::Component>> m_controls;
+};
+
+/// The pedals on the floor, and their cables.
+class PedalView final : public View {
+public:
+    PedalView(PluginProcessor& processor, Pictures& pictures);
+    void paint(juce::Graphics& graphics) override;
 };
 
 class AmpView final : public View {

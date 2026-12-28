@@ -2,6 +2,7 @@
 
 #include "silverland/dsp/Amplifier.h"
 #include "silverland/dsp/Parameters.h"
+#include "silverland/dsp/PedalBoard.h"
 #include "silverland/dsp/Realtime.h"
 #include "silverland/dsp/StudioReverb.h"
 #include "silverland/dsp/TapeEcho.h"
@@ -47,6 +48,7 @@ struct Panel {
     /// 10. They become the reverb of the rack, unless another one is already on.
     void moveSpringsToTheRack(float formerSend, float formerReturn) noexcept;
 
+    [[nodiscard]] PedalControls pedals() const noexcept SILVERLAND_NONBLOCKING;
     [[nodiscard]] AmplifierControls amplifier() const noexcept SILVERLAND_NONBLOCKING;
     /// Without a tempo, a synchronised echo keeps the time of its knob.
     [[nodiscard]] EchoControls echo(double beatsPerMinute) const noexcept SILVERLAND_NONBLOCKING;

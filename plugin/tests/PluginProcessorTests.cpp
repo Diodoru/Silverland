@@ -25,9 +25,10 @@ constexpr float notANumber = std::numeric_limits<float>::quiet_NaN();
 
 /// Everything on, so that nothing escapes the test.
 void openEverything(PluginProcessor& plugin) {
-    set(plugin, Parameter::echoOn, 1.0f);
+    for (const auto parameter : {Parameter::compressorOn, Parameter::driveOn, Parameter::fuzzOn,
+                                 Parameter::chorusOn, Parameter::echoOn, Parameter::spaceOn})
+        set(plugin, parameter, 1.0f);
     set(plugin, Parameter::echoMode, 2.0f);
-    set(plugin, Parameter::spaceOn, 1.0f);
     set(plugin, Parameter::spaceMode, 3.0f);
 }
 
@@ -122,14 +123,20 @@ TEST_CASE("turning the input or the output does not click, and lands on the righ
 }
 
 TEST_CASE("every control reaches the sound") {
-    const auto input = pluck(24000);
+    const auto input = pluck(12000);
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         const auto parameter = static_cast<Parameter>(i);
         CAPTURE(spec(parameter).id);
         const auto play = [&](float value) {
             Fixture fixture;
             openEverything(fixture.plugin);
-            set(fixture.plugin, Parameter::echoTime, 120.0f); // several repeats in half a second
+            set(fixture.plugin, Parameter::echoTime,
+                60.0f); // several repeats in a quarter of a second
+            // The pedals are only heard, and paid for, when their own controls are tested.
+            if (parameter < Parameter::compressorOn || parameter > Parameter::chorusDepth)
+                for (const auto pedal : {Parameter::compressorOn, Parameter::driveOn,
+                                         Parameter::fuzzOn, Parameter::chorusOn})
+                    set(fixture.plugin, pedal, 0.0f);
             set(fixture.plugin, parameter, value);
             fixture.plugin.prepareToPlay(sampleRate, blockSize);
             return renderStereo(fixture.plugin, input, [] { return blockSize; });
@@ -150,19 +157,21 @@ TEST_CASE("choosing another sound while playing lets go of the former one at onc
     const auto factory = silverland::factoryPresets();
     Fixture fixture;
     // A strong guitar: 450 mV, six strings.
-    std::vector<float> chord(24000);
+    std::vector<float> chord(12000);
     for (std::size_t i = 0; i < chord.size(); ++i) {
         const double time = static_cast<double>(i) / sampleRate;
         double sum = 0.0;
         for (const double hertz : {82.4, 123.5, 164.8, 196.0, 246.9, 329.6})
             sum += std::sin(2 * juce::MathConstants<double>::pi * hertz * time);
-        chord[i] = static_cast<float>(0.103 * sum / 4.5 * std::exp(-2 * time));
+        chord[i] = static_cast<float>(0.103 * sum / 4.5 * std::exp(-2 * time) *
+                                      std::min(1.0, (0.25 - time) / 0.02)); // no sudden stop
     }
     int tried = 0;
     for (std::size_t a = 0; a < factory.size(); ++a)
         for (std::size_t b = 0; b < factory.size(); ++b) {
-            // The worst ones: from a sound that is turned down to one that is turned up.
-            if (factory[b].panel()[Parameter::output] - factory[a].panel()[Parameter::output] < 12)
+            // The worst ones, from a sound that is turned down to one that is turned up: 36 sounds
+            // make too many pairs to play them all.
+            if (factory[b].panel()[Parameter::output] - factory[a].panel()[Parameter::output] < 16)
                 continue;
             ++tried;
             CAPTURE(factory[a].name, factory[b].name);
@@ -171,15 +180,15 @@ TEST_CASE("choosing another sound while playing lets go of the former one at onc
             const auto before = render(fixture.plugin, chord);
             [[maybe_unused]] const auto levels = fixture.plugin.takeLevels();
             fixture.plugin.presets().load(static_cast<int>(b));
-            const auto after = render(fixture.plugin, silence(24000));
+            const auto after = render(fixture.plugin, silence(12000));
             CHECK_FALSE(fixture.plugin.takeLevels().outputClipped);
             CHECK(peak(after) < 1.1f * peak(before));
             CHECK(peak({after.begin() + 4800, after.end()}) < 1.0e-4f);
             // And the new one plays. Not to the bit: its microphone is moved by the message thread,
-            // which does not run here.
+            // which does not run here. From one edge of the speaker to the other, that is 5 dB.
             const auto played = render(fixture.plugin, chord);
             fixture.plugin.prepareToPlay(sampleRate, blockSize);
-            CHECK(peak(played) > 0.6f * peak(render(fixture.plugin, chord)));
+            CHECK(peak(played) > 0.4f * peak(render(fixture.plugin, chord)));
         }
     CHECK(tried > 5);
 }
@@ -200,9 +209,11 @@ TEST_CASE("with the echo and the reverb switched off, nothing rings after the no
             note[k] = 0.05f * std::sin(static_cast<float>(k) * 0.08f);
         const auto sound = renderStereo(fixture.plugin, note, [] { return blockSize; });
         const auto energy = [&](std::size_t from, std::size_t to) {
+            // Step by step: the capacitors of the fuzz take half a second to settle, at 5 Hz, which
+            // nobody hears.
             double sum = 0.0;
-            for (std::size_t k = from; k < to; ++k)
-                sum += static_cast<double>(sound.left[k]) * static_cast<double>(sound.left[k]);
+            for (std::size_t k = from + 1; k < to; ++k)
+                sum += std::pow(static_cast<double>(sound.left[k] - sound.left[k - 1]), 2);
             return sum;
         };
         CHECK(energy(4800, 24000) < 1.0e-6 * energy(0, 1920));
@@ -658,7 +669,7 @@ TEST_CASE("the microphone is dragged in one gesture, from where it was taken") {
     } gestures;
     Fixture fixture;
     const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
-    dynamic_cast<PluginEditor&>(*editor).showPage(1);
+    dynamic_cast<PluginEditor&>(*editor).showPage(2);
     auto* travel = findChild<juce::Slider>(*editor, [](const juce::Slider& slider) {
         return slider.getSliderStyle() == juce::Slider::LinearHorizontal;
     });
@@ -676,6 +687,77 @@ TEST_CASE("the microphone is dragged in one gesture, from where it was taken") {
     CHECK(std::abs(get(fixture.plugin, Parameter::microphonePosition) -
                    (start - 300.0f / scene::cab::coneRadius)) < 0.05f);
     fixture.plugin.removeListener(&gestures);
+}
+
+TEST_CASE("the tuner names the string, silences the output, and gives it back") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    // The A string, a little flat, in whole periods of the phase from one call to the next.
+    std::size_t time = 0;
+    const auto play = [&](int length) {
+        std::vector<float> string(static_cast<std::size_t>(length));
+        for (float& sample : string)
+            sample =
+                0.05f * static_cast<float>(std::sin(2 * juce::MathConstants<double>::pi * 109.0 *
+                                                    static_cast<double>(time++) / sampleRate));
+        return peak(render(fixture.plugin, string));
+    };
+    CHECK(play(24000) > 0.01f);
+    {
+        const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+        dynamic_cast<PluginEditor&>(*editor).showTuner();
+        auto* tuner = findChild<TunerPanel>(*editor, [](const TunerPanel&) { return true; });
+        REQUIRE(tuner != nullptr);
+        play(24000);
+        CHECK(play(24000) < 1.0e-4f);
+        for (int i = 0; i < 4; ++i) {
+            tuner->refresh();
+            play(1600);
+        }
+        CHECK(std::abs(tuner->pitch() - 109.0) < 0.1);
+
+        // A render does not wait for the tuner.
+        fixture.plugin.setNonRealtime(true);
+        play(24000);
+        CHECK(play(24000) > 0.01f);
+        fixture.plugin.setNonRealtime(false);
+
+        // The host stops calling: the last note does not stay on the dial for ever.
+        for (int i = 0; i < 60; ++i)
+            tuner->refresh();
+        CHECK(tuner->pitch() == 0.0);
+        play(24000);
+        for (int i = 0; i < 4; ++i) {
+            tuner->refresh();
+            play(1600);
+        }
+        CHECK(tuner->pitch() > 0.0);
+
+        // The string dies: after a moment the tuner has nothing to say.
+        render(fixture.plugin, silence(48000));
+        for (int i = 0; i < 40; ++i)
+            tuner->refresh();
+        CHECK(tuner->pitch() == 0.0);
+    }
+    // The window is closed with the tuner still open.
+    play(24000);
+    CHECK(play(24000) > 0.01f);
+}
+
+TEST_CASE("the tuning fork is kept in the project, within reason") {
+    Fixture fixture;
+    fixture.plugin.tuningFork = 432.0f;
+    juce::MemoryBlock state;
+    fixture.plugin.getStateInformation(state);
+    fixture.plugin.tuningFork = 440.0f;
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(fixture.plugin.tuningFork == 432.0f);
+
+    fixture.plugin.tuningFork = 1.0e9f;
+    fixture.plugin.getStateInformation(state);
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(fixture.plugin.tuningFork == PluginProcessor::highestFork);
 }
 
 TEST_CASE("the size of the window is kept, and an undo in the host does not touch it") {
@@ -727,11 +809,22 @@ TEST_CASE("write pictures of the editor", "[.][snapshot]") {
                                 [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
     juce::MessageManager::getInstance()->runDispatchLoop();
     auto& window = dynamic_cast<PluginEditor&>(*editor);
-    for (int page = 0; page <= Header::pageCount; ++page) {
-        if (page < Header::pageCount)
+    auto* tuner = findChild<TunerPanel>(window, [](const TunerPanel&) { return true; });
+    for (int page = 0; page <= Header::pageCount + 1; ++page) {
+        if (page < Header::pageCount) {
             window.showPage(page);
-        else
+        } else if (page == Header::pageCount) {
+            window.showTuner();
+            std::vector<float> string(48000);
+            for (std::size_t i = 0; i < string.size(); ++i)
+                string[i] = 0.05f * std::sin(static_cast<float>(i) * 0.014488f); // a flat A
+            render(fixture.plugin, string);
+            for (int i = 0; i < 30; ++i)
+                tuner->refresh();
+        } else {
+            tuner->setVisible(false);
             window.showGuide();
+        }
         juce::Image image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true,
                           juce::SoftwareImageType());
         {

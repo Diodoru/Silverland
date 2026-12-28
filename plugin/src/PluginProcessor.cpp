@@ -19,6 +19,7 @@ const juce::Identifier stateType{"Silverland"};
 const juce::Identifier stateVersionProperty{"stateVersion"};
 const juce::Identifier presetProperty{"preset"};
 const juce::Identifier editorWidthProperty{"editorWidth"};
+const juce::Identifier tuningForkProperty{"tuningFork"};
 
 /// Raise it when the meaning of a saved value changes, and convert older states on load.
 /// 2: one Dirty switch instead of two; no more presence, sag, choice of cabinet or file.
@@ -182,6 +183,7 @@ Panel PluginProcessor::panel() const noexcept {
 void PluginProcessor::updateControls() noexcept {
     const Panel now = panel();
     m_inputTrim.setTarget(silverland::decibelsToGain(now[Parameter::inputTrim]));
+    m_pedals.setControls(now.pedals());
     m_amplifier.setControls(now.amplifier());
     m_echo.setControls(now.echo(tempo()));
     m_reverb.setControls(now.reverb());
@@ -195,6 +197,7 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     updateControls();
     m_inputTrim.prepare(sampleRate);
     m_inputGuard.prepare(sampleRate);
+    m_pedals.prepare(sampleRate);
     m_amplifier.prepare(sampleRate);
     m_guard.prepare(sampleRate);
     m_cabinet.prepare(sampleRate, m_maximumBlockSize);
@@ -204,6 +207,9 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
         guard.prepare(sampleRate);
     m_output.prepare(sampleRate);
     m_curtain.prepare(sampleRate);
+    m_tunerGain.prepare(sampleRate);
+    m_tunerGain.setTarget(1.0f);
+    m_tunerGain.reset();
     // Nothing plays yet: a sound chosen before needs no curtain.
     [[maybe_unused]] const bool hadChanged = m_presets.takeSoundChange();
     raiseCurtain();
@@ -221,6 +227,7 @@ void PluginProcessor::reset() {
     updateControls();
     m_inputTrim.reset();
     m_inputGuard.reset();
+    m_pedals.reset();
     m_amplifier.reset();
     m_guard.reset();
     m_cabinet.reset();
@@ -300,9 +307,13 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
     m_inputTrim.process(left);
     [[maybe_unused]] const bool brokenInput = m_inputGuard.process(left);
     keepHighest(m_inputPeak, peakOf(left));
+    remember(left);
+    m_pedals.process(left);
     m_amplifier.process(left);
-    if (m_guard.process(left))
+    if (m_guard.process(left)) {
+        m_pedals.reset();
         m_amplifier.reset();
+    }
     m_cabinet.process(left, isNonRealtime());
 
     std::ranges::copy(left, right.begin());
@@ -317,9 +328,11 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
         m_reverb.reset();
     }
 
+    // A render never waits for the tuner.
+    m_tunerGain.setTarget(m_tunerIsOpen && m_tunerIsSilent && !isNonRealtime() ? 0.0f : 1.0f);
     for (std::size_t i = 0; i < left.size(); ++i) {
         m_curtainGain = m_curtain.next();
-        const float gain = m_output.next() * m_curtainGain;
+        const float gain = m_output.next() * m_curtainGain * m_tunerGain.next();
         left[i] *= gain;
         right[i] *= gain;
     }
@@ -328,6 +341,43 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
     if (leftClipped || rightClipped)
         m_outputClipped.store(true, std::memory_order_relaxed);
     keepHighest(m_outputPeak, std::max(peakOf(left), peakOf(right)));
+}
+
+void PluginProcessor::setTuner(bool isOpen, bool isSilent) noexcept {
+    m_tunerIsSilent = isSilent;
+    // What was heard before it opened is another string.
+    if (isOpen && !m_tunerIsOpen) {
+        m_guitarStart = m_guitarWritten.load(std::memory_order_acquire);
+        m_guitarRead = m_guitarStart;
+        m_readsWithoutSound = 0;
+    }
+    m_tunerIsOpen = isOpen;
+}
+
+void PluginProcessor::remember(std::span<const float> guitar) noexcept {
+    if (!m_tunerIsOpen.load(std::memory_order_relaxed))
+        return;
+    std::size_t written = m_guitarWritten.load(std::memory_order_relaxed);
+    for (const float sample : guitar)
+        m_guitar[written++ % guitarLength].store(sample, std::memory_order_relaxed);
+    m_guitarWritten.store(written, std::memory_order_release);
+}
+
+double PluginProcessor::copyGuitar(std::vector<float>& destination, double seconds) {
+    const double rate = getSampleRate();
+    const auto count = static_cast<std::size_t>(seconds * rate);
+    const std::size_t written = m_guitarWritten.load(std::memory_order_acquire);
+    // A host that stops, or bypasses the plugin, must not leave the last note on the dial.
+    m_readsWithoutSound = written == m_guitarRead ? m_readsWithoutSound + 1 : 0;
+    m_guitarRead = written;
+    if (count == 0 || written < m_guitarStart + count || count > guitarLength / 2 ||
+        m_readsWithoutSound > 8)
+        return 0.0;
+    destination.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+        destination[i] =
+            m_guitar[(written - count + i) % guitarLength].load(std::memory_order_relaxed);
+    return rate;
 }
 
 PluginProcessor::Levels PluginProcessor::takeLevels() noexcept {
@@ -346,6 +396,7 @@ void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
     state.setProperty(stateVersionProperty, stateVersion, nullptr);
     state.setProperty(presetProperty, m_presets.currentName(), nullptr);
     state.setProperty(editorWidthProperty, editorWidth.load(), nullptr);
+    state.setProperty(tuningForkProperty, static_cast<double>(tuningFork.load()), nullptr);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
 }
@@ -359,6 +410,8 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     convert(state);
     m_parameters.replaceState(state);
     m_presets.recall(state[presetProperty].toString());
+    const auto fork = static_cast<float>(state.getProperty(tuningForkProperty, 440.0));
+    tuningFork = std::isfinite(fork) ? std::clamp(fork, lowestFork, highestFork) : 440.0f;
     // An undo in the host must not lose the size of an open window.
     if (getActiveEditor() == nullptr)
         editorWidth = static_cast<int>(state[editorWidthProperty]);
