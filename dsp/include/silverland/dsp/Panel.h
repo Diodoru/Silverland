@@ -17,7 +17,7 @@ struct NoteLength {
     double quarters;
 };
 
-/// The one closest to a time, at a given tempo.
+/// The one closest to a time, at a given tempo, among those that the tape of the echo can hold.
 [[nodiscard]] const NoteLength& closestNote(float milliseconds,
                                             double beatsPerMinute) noexcept SILVERLAND_NONBLOCKING;
 

@@ -22,7 +22,11 @@ const NoteLength& closestNote(float milliseconds,
                               double beatsPerMinute) noexcept SILVERLAND_NONBLOCKING {
     const double quarters = static_cast<double>(milliseconds) * beatsPerMinute / 60000;
     return *std::ranges::min_element(noteLengths, {}, [&](const NoteLength& note) {
-        return std::abs(std::log(note.quarters / quarters));
+        // A note that the tape cannot hold is only chosen if none can.
+        const double length = note.quarters * 60000 / beatsPerMinute;
+        const bool fits = length >= static_cast<double>(TapeEcho::shortest) &&
+                          length <= static_cast<double>(TapeEcho::longest);
+        return std::abs(std::log(note.quarters / quarters)) + (fits ? 0.0 : 100.0);
     });
 }
 

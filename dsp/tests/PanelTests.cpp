@@ -47,6 +47,10 @@ TEST_CASE("a synchronised echo takes the nearest note, within the length of its 
     CHECK_THAT(panel.echo(120.0).milliseconds, WithinAbs(500.0, 0.01));
     CHECK_THAT(panel.echo(100.0).milliseconds, WithinAbs(450.0, 0.01));
     CHECK(panel.echo(0.0).milliseconds == 510.0f);
+    // At 70 the half note is too long for the tape: the next one is played, and shown.
+    panel[Parameter::echoTime] = 1500.0f;
+    CHECK_THAT(panel.echo(70.0).milliseconds, WithinAbs(60000.0 / 70 * 1.5, 0.1));
+    CHECK(std::string(closestNote(1500.0f, 70.0).name) == "1/4 .");
     // At 20 beats per minute even the shortest note is long.
     panel[Parameter::echoTime] = 1500.0f;
     CHECK(panel.echo(20.0).milliseconds <= TapeEcho::longest);
