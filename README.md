@@ -15,7 +15,7 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 | P2 | Calibration à l'oreille | au fil des retours |
 | P3 | Reverb à ressorts | acceptée, simplifiée en P4 |
 | P4 | Ampli d'après le manuel, écho, une seule reverb en rack, presets, interface en images | acceptée le 28/12/2026 |
-| P5 | Compresseur, overdrive, fuzz, chorus, accordeur, 36 sons | à essayer |
+| P5 | Compresseur, overdrive, fuzz, chorus, accordeur, 36 sons | acceptée au premier essai le 28/12/2026 |
 | P6 | Porte de bruit, si le besoin se confirme | à décider |
 
 Le but, le son visé et la chaîne complète : [docs/brief.md](docs/brief.md).
