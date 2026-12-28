@@ -48,7 +48,8 @@ Amplifier::Amplifier()
 }
 
 void Amplifier::prepare(double sampleRate) {
-    m_sampleRate = sampleRate * Oversampler::factor;
+    m_oversampler.prepare(sampleRate);
+    m_sampleRate = sampleRate * Oversampler::factorAt(sampleRate);
     m_controlCoefficient = 1 - std::exp(-samplesPerControl / (controlSeconds * sampleRate));
 
     m_first.prepare(m_sampleRate);

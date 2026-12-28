@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -15,7 +16,7 @@ using Catch::Matchers::WithinAbs;
 namespace {
 
 constexpr double rate = 48000.0;
-constexpr double inner = rate * Oversampler::factor;
+constexpr double inner = rate * Oversampler::factorAt(rate);
 
 /// Complex amplitude of a frequency that is a multiple of 10 Hz.
 std::complex<double> componentOf(const std::vector<double>& samples, double frequency) {
@@ -63,4 +64,46 @@ TEST_CASE("what is created above the audible band does not come back into it") {
         sample = oversampler.process(
             0.0, [&](double) { return std::cos(2 * std::numbers::pi * created * time++ / inner); });
     CHECK(std::abs(componentOf(samples, 10000.0)) < 1.0e-4); // -80 dB
+}
+
+TEST_CASE("the inner rate is about the same whatever the host does") {
+    for (const double host : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
+        CAPTURE(host);
+        CHECK(host * Oversampler::factorAt(host) > 170.0e3);
+        CHECK(host * Oversampler::factorAt(host) < 200.0e3);
+        Oversampler oversampler;
+        oversampler.prepare(host);
+        int calls = 0;
+        double loudest = 0.0;
+        for (int i = 0; i < 4800; ++i) {
+            const double sample = oversampler.process(
+                std::cos(2 * std::numbers::pi * 5000 * i / host), [&](double volts) {
+                    ++calls;
+                    return volts;
+                });
+            if (i > 2400)
+                loudest = std::max(loudest, std::abs(sample));
+        }
+        CHECK(calls == 4800 * Oversampler::factorAt(host));
+        CHECK_THAT(loudest, WithinAbs(1.0, 0.01));
+    }
+}
+
+TEST_CASE("at 96 kHz too, what is created above the band does not come back into it") {
+    constexpr double host = 96000.0;
+    Oversampler oversampler;
+    oversampler.prepare(host);
+    double real = 0.0;
+    double imaginary = 0.0;
+    int time = 0;
+    for (int i = 0; i < 19200; ++i) {
+        const double sample = oversampler.process(0.0, [&](double) {
+            return std::cos(2 * std::numbers::pi * (host - 10000) * time++ / (2 * host));
+        });
+        if (i >= 9600) {
+            real += sample * std::cos(2 * std::numbers::pi * 10000 * i / host) / 4800;
+            imaginary += sample * std::sin(2 * std::numbers::pi * 10000 * i / host) / 4800;
+        }
+    }
+    CHECK(std::hypot(real, imaginary) < 1.0e-3); // -60 dB
 }
