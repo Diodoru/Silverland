@@ -41,6 +41,9 @@ if ($Asan) {
     exit 0
 }
 
+# What install.ps1 is allowed to copy. Written again at the end, once everything has passed.
+Remove-Item $Checked -ErrorAction SilentlyContinue
+
 # pluginval is downloaded and checked by CMake, like the other dependencies.
 Invoke-Step 'Configure' { & $cmake --preset windows --log-level=WARNING }
 foreach ($configuration in 'Release', 'Debug') {
@@ -55,5 +58,6 @@ foreach ($configuration in 'Release', 'Debug') {
     }
 }
 
+Get-ProductHashes | Set-Content $Checked
 Write-Host 'All checks passed.' -ForegroundColor Green
 exit 0

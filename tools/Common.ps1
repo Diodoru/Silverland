@@ -6,6 +6,13 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Artefacts = Join-Path $Root 'build\windows\plugin\Silverland_artefacts\Release'
 $Plugin = Join-Path $Artefacts 'VST3\Silverland.vst3'
 $Application = Join-Path $Artefacts 'Standalone\Silverland.exe'
+$Checked = Join-Path $Artefacts 'checked.txt'
+
+# The fingerprint of what would be installed: the plugin and the application.
+function Get-ProductHashes {
+    $files = @(Get-ChildItem $Plugin -Recurse -File) + @(Get-Item $Application)
+    return $files | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName).Hash }
+}
 
 function Find-VisualStudio {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
