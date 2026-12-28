@@ -45,6 +45,7 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/Realtime.h
     include/silverland/dsp/RootFinding.h
     include/silverland/dsp/SmoothedGain.h
+    include/silverland/dsp/SoundCard.h
     include/silverland/dsp/SpringTank.h
     include/silverland/dsp/StudioReverb.h
     include/silverland/dsp/TapeEcho.h

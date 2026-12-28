@@ -1,4 +1,5 @@
 #include "silverland/dsp/Parameters.h"
+#include "silverland/dsp/SoundCard.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -27,6 +28,20 @@ TEST_CASE("parameter identifiers are the ones saved in projects") {
         "chorus_rate",    "chorus_depth"};
     for (std::size_t i = 0; i < parameterCount; ++i)
         CHECK(std::string(parameterSpecs[i].id) == expected[i]);
+}
+
+TEST_CASE("a guitar gives the amplifier the same voltage through every audio interface") {
+    const auto& input = spec(Parameter::inputTrim);
+    CHECK(inputTrimFor(SoundCard::focusrite) == input.defaultValue);
+    // 8.5 dBV against 12 dBu.
+    CHECK_THAT(inputTrimFor(SoundCard::steinbergUr12), Catch::Matchers::WithinAbs(-1.28, 0.02));
+    constexpr double pickup = 0.2;
+    for (const auto card : {SoundCard::focusrite, SoundCard::steinbergUr12}) {
+        const double sample = pickup / fullScaleVolts(card);
+        const double volts = sample * static_cast<double>(decibelsToGain(inputTrimFor(card))) *
+                             Amplifier::inputVolts;
+        CHECK_THAT(volts, Catch::Matchers::WithinRel(pickup, 1.0e-5));
+    }
 }
 
 TEST_CASE("the parameter table is consistent") {

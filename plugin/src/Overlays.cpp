@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+
+using silverland::SoundCard;
 
 namespace {
 
@@ -116,19 +119,52 @@ void Question::paint(juce::Graphics& graphics) {
 // ------------------------------------------------------------------------------------------------
 
 InputGuide::InputGuide(PluginProcessor& processor)
-    : m_input(processor.parameters(), silverland::Parameter::inputTrim,
-              "Le même que celui du haut de la fenêtre.") {
+    : m_processor(processor), m_input(processor.parameters(), silverland::Parameter::inputTrim,
+                                      "Le même que celui du haut de la fenêtre.") {
     setSize(scene::width, scene::height);
     setWantsKeyboardFocus(true);
     setFocusContainerType(FocusContainerType::keyboardFocusContainer);
-    m_box = getLocalBounds().withSizeKeepingCentre(700, 470);
+    m_box = getLocalBounds().withSizeKeepingCentre(700, 514);
+    const auto offer = [this](juce::TextButton& button, SoundCard card, const char* name,
+                              const char* help, int x) {
+        button.setButtonText(name);
+        button.setTooltip(juce::String::fromUTF8(help));
+        button.setRadioGroupId(1, juce::dontSendNotification);
+        button.setBounds(m_box.getX() + x, m_box.getY() + 82, 160, 32);
+        button.onClick = [this, card] {
+            m_processor.chooseSoundCard(card);
+            show(card);
+            if (onSoundCard)
+                onSoundCard();
+        };
+        addAndMakeVisible(button);
+    };
+    offer(m_focusrite, SoundCard::focusrite, "Focusrite",
+          "Scarlett 2i2 ou 4i4. Met INPUT à 0 dB, ici et sur tes prochaines pistes.", 30);
+    offer(m_steinberg, SoundCard::steinbergUr12, "Steinberg UR12",
+          "Elle sature un peu plus tôt. Met INPUT à -1.3 dB, ici et sur tes prochaines pistes.",
+          200);
     m_close.setButtonText(juce::String::fromUTF8("C'est réglé"));
     m_close.setBounds(m_box.getRight() - 176, m_box.getBottom() - 54, 150, 32);
     m_close.onClick = [this] { setVisible(false); };
     addAndMakeVisible(m_close);
-    m_input.setBounds(m_box.getRight() - 124, m_box.getY() + 194, 74, 74);
+    m_input.setBounds(m_box.getRight() - 124, m_box.getY() + 238, 74, 74);
     m_input.onValueChange = [this] { repaint(m_box); };
     addAndMakeVisible(m_input);
+}
+
+void InputGuide::visibilityChanged() {
+    // Another window may have chosen since.
+    if (isVisible())
+        show(m_processor.soundCard());
+}
+
+void InputGuide::show(SoundCard card) {
+    m_card = card;
+    m_focusrite.setToggleState(card == SoundCard::focusrite, juce::dontSendNotification);
+    m_steinberg.setToggleState(card == SoundCard::steinbergUr12, juce::dontSendNotification);
+    m_input.setDoubleClickReturnValue(true, static_cast<double>(silverland::inputTrimFor(card)));
+    repaint(m_box);
 }
 
 bool InputGuide::keyPressed(const juce::KeyPress& key) {
@@ -166,21 +202,34 @@ void InputGuide::paint(juce::Graphics& graphics) {
     graphics.setColour(Theme::white.withAlpha(0.65f));
     graphics.setFont(Theme::text(14.5f));
     graphics.drawText(
-        juce::String::fromUTF8("Pour une Scarlett 2i2 4e génération. À faire une seule fois."),
+        juce::String::fromUTF8(
+            "Choisis ta carte, puis suis les étapes. Tes prochaines pistes s'en souviendront."),
         inside.removeFromTop(24), juce::Justification::centredLeft);
-    inside.removeFromTop(12);
+    inside.removeFromTop(56); // the two buttons
 
     struct Step {
         const char* title;
         const char* text;
     };
-    constexpr std::array<Step, 4> steps{{
-        {"Allume INST sur l'entrée de la guitare",
-         "Le bouton de la Scarlett doit être allumé. Éteins Air, Safe et Direct Monitor."},
-        {"Mets le gain de la Scarlett au minimum",
+    const bool isSteinberg = m_card == SoundCard::steinbergUr12;
+    const float right = silverland::inputTrimFor(m_card);
+    // It belongs to the track: the card may have been chosen on another one.
+    const bool isRight = std::abs(static_cast<float>(m_input.getValue()) - right) < 0.05f;
+    const juce::String inputTitle =
+        juce::String::fromUTF8("INPUT doit être à ") + juce::String(right, 1) + " dB";
+    const std::array<Step, 4> steps{{
+        isSteinberg ? Step{"Branche la guitare dans l'entrée 2, marquée HI-Z",
+                           "Choisis aussi l'entrée 2 dans REAPER. Éteins DIRECT MONITOR sur la "
+                           "carte."}
+                    : Step{"Allume INST sur l'entrée de la guitare",
+                           "Sur la carte ou dans Focusrite Control. Éteins Air, Safe, Pad et "
+                           "Direct Monitor, s'ils y sont."},
+        {isSteinberg ? "Mets le gain de l'entrée 2 au minimum"
+                     : "Mets le gain de cette entrée au minimum",
          "Baisse-le autant qu'il peut, vers la gauche. L'ampli est calé sur ce niveau."},
-        {"Laisse INPUT à 0 dB dans Silverland",
-         "L'ampli reçoit alors la vraie tension de ta guitare, comme avec un câble."},
+        {inputTitle.toRawUTF8(),
+         isRight ? "Il y est : l'ampli reçoit la vraie tension de ta guitare, comme avec un câble."
+                 : "Il n'y est pas. Un clic sur ta carte, en haut, l'y met."},
         {"Monte le volume de la guitare et joue le plus fort possible",
          "Le niveau doit finir dans la zone bleue. Autour de -20, c'est normal."},
     }};
@@ -231,18 +280,20 @@ void InputGuide::paint(juce::Graphics& graphics) {
                               {place(static_cast<float>(mark)), bar.getBottom() + 11}),
                           juce::Justification::centred);
 
-    const char* verdict = "Joue un accord fort...";
+    const char* verdict =
+        isSteinberg ? "Joue un accord fort. Rien ? Choisis l'entrée 2." : "Joue un accord fort...";
     auto colour = Theme::white;
     if (m_hasClipped) {
         verdict = "La carte son sature : son gain n'est pas au minimum.";
         colour = Theme::red;
     } else if (m_peak > -14) {
-        verdict = "Fort. Le gain de la Scarlett est-il au minimum ?";
+        verdict = "Fort. Le gain de la carte est-il au minimum ?";
     } else if (m_peak > -28) {
         verdict = "C'est bon, ne touche plus à rien.";
         colour = Theme::ice;
     } else if (m_peak > -60) {
-        verdict = "Un peu faible. INST est-il allumé ? Sinon, monte INPUT.";
+        verdict = isSteinberg ? "Un peu faible. Es-tu dans l'entrée HI-Z ? Sinon, monte INPUT."
+                              : "Un peu faible. INST est-il allumé ? Sinon, monte INPUT.";
     }
     graphics.setColour(colour);
     graphics.setFont(Theme::text(16.5f, true));

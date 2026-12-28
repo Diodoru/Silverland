@@ -37,18 +37,27 @@ private:
     std::function<void()> m_onYes;
 };
 
-/// How to set the audio interface, with a live meter.
+/// How to set the audio interface, with a live meter. The steps depend on the interface.
 class InputGuide final : public juce::Component {
 public:
     explicit InputGuide(PluginProcessor& processor);
+
+    std::function<void()> onSoundCard; // another one was chosen
 
     void refresh(const PluginProcessor::Levels& levels);
     void paint(juce::Graphics& graphics) override;
     void mouseDown(const juce::MouseEvent& event) override;
     bool keyPressed(const juce::KeyPress& key) override;
+    void visibilityChanged() override;
 
 private:
+    void show(silverland::SoundCard card);
+
+    PluginProcessor& m_processor;
+    silverland::SoundCard m_card = silverland::SoundCard::focusrite;
     juce::Rectangle<int> m_box;
+    juce::TextButton m_focusrite;
+    juce::TextButton m_steinberg;
     Knob m_input;
     juce::TextButton m_close;
     float m_peak = -100.0f; // the loudest of the last seconds, in dBFS

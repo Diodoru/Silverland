@@ -112,10 +112,9 @@ private:
 
 Header::Header(PluginProcessor& processor)
     : m_processor(processor),
-      m_input(
-          processor.parameters(), Parameter::inputTrim,
-          "Niveau de la guitare. À 0 si la carte son est au gain minimal. Baisse-le si ça sature "
-          "trop."),
+      m_input(processor.parameters(), Parameter::inputTrim,
+              "Niveau de la guitare. « Régler ma carte son » le met à sa place. Baisse-le si ça "
+              "sature trop."),
       m_output(processor.parameters(), Parameter::output,
                "Volume de ce son. Chacun a le sien : pour ton volume d'écoute, tourne celui du "
                "casque.") {
@@ -140,6 +139,7 @@ Header::Header(PluginProcessor& processor)
         knob->onValueChange = [this] { repaint(); }; // the number is written here, below the knob
         addAndMakeVisible(*knob);
     }
+    followSoundCard();
     m_inputMeter.setBounds(38, 44, 9, 96);
     m_outputMeter.setBounds(scene::width - 47, 44, 9, 96);
     addAndMakeVisible(m_inputMeter);
@@ -201,6 +201,11 @@ Header::Header(PluginProcessor& processor)
 }
 
 Header::~Header() = default;
+
+void Header::followSoundCard() {
+    m_input.setDoubleClickReturnValue(
+        true, static_cast<double>(silverland::inputTrimFor(m_processor.soundCard())));
+}
 
 void Header::save() {
     // A sound that comes with the plugin is never replaced: it asks for a new name instead.

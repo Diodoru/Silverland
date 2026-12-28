@@ -81,6 +81,7 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     m_header.onPage = [this](int page) { showPage(page); };
     m_header.onGuide = [this] { showGuide(); };
     m_header.onTuner = [this] { showTuner(); };
+    m_guide.onSoundCard = [this] { m_header.followSoundCard(); };
     m_header.onSaveAs = [this] { askWhereToSave(); };
     m_header.onRemove = [this] { askToRemove(); };
     m_header.onError = [this](const juce::String& text) {

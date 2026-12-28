@@ -14,14 +14,15 @@ namespace test {
 constexpr double sampleRate = 48000.0;
 constexpr int blockSize = 512;
 
-/// A folder for the presets of the test, removed with the object.
+/// A folder for the presets of the test, removed with the object, and so is what lies beside it.
 class TemporaryFolder {
 public:
     TemporaryFolder()
         // Several tests run at the same time, each in its own process.
-        : m_folder(juce::File::getSpecialLocation(juce::File::tempDirectory)
-                       .getChildFile("silverland-test-" + juce::Uuid().toString())) {}
-    ~TemporaryFolder() { m_folder.deleteRecursively(); }
+        : m_root(juce::File::getSpecialLocation(juce::File::tempDirectory)
+                     .getChildFile("silverland-test-" + juce::Uuid().toString())),
+          m_folder(m_root.getChildFile("Presets")) {}
+    ~TemporaryFolder() { m_root.deleteRecursively(); }
 
     TemporaryFolder(const TemporaryFolder&) = delete;
     TemporaryFolder& operator=(const TemporaryFolder&) = delete;
@@ -29,6 +30,7 @@ public:
     [[nodiscard]] const juce::File& folder() const { return m_folder; }
 
 private:
+    juce::File m_root;
     juce::File m_folder;
 };
 

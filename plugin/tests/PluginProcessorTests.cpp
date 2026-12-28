@@ -760,6 +760,76 @@ TEST_CASE("the tuning fork is kept in the project, within reason") {
     CHECK(fixture.plugin.tuningFork == PluginProcessor::highestFork);
 }
 
+TEST_CASE("the audio interface is chosen once, and a project keeps its own input") {
+    using silverland::SoundCard;
+    Fixture fixture;
+    CHECK(fixture.plugin.soundCard() == SoundCard::focusrite);
+    CHECK(get(fixture.plugin, Parameter::inputTrim) == 0.0f);
+    set(fixture.plugin, Parameter::inputTrim, 3.0f); // by hand
+    juce::MemoryBlock project;
+    fixture.plugin.getStateInformation(project);
+
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    dynamic_cast<PluginEditor&>(*editor).showGuide();
+    const auto button = [&](const char* name) {
+        return findChild<juce::TextButton>(*editor, [name](const juce::TextButton& candidate) {
+            return candidate.getButtonText() == name;
+        });
+    };
+    auto* focusrite = button("Focusrite");
+    auto* steinberg = button("Steinberg UR12");
+    REQUIRE(focusrite != nullptr);
+    REQUIRE(steinberg != nullptr);
+    CHECK(focusrite->getToggleState());
+
+    steinberg->onClick();
+    CHECK(steinberg->getToggleState());
+    CHECK_FALSE(focusrite->getToggleState());
+    CHECK(std::abs(get(fixture.plugin, Parameter::inputTrim) + 1.28f) < 0.02f);
+    CHECK_FALSE(fixture.plugin.presets().isModified()); // the sound is the same
+    // A double click on either Input goes back there, not to 0.
+    int inputs = 0;
+    findChild<Knob>(*editor, [&](const Knob& knob) {
+        if (knob.getTitle() == spec(Parameter::inputTrim).name) {
+            ++inputs;
+            CHECK(std::abs(knob.getDoubleClickReturnValue() + 1.28) < 0.02);
+        }
+        return false;
+    });
+    CHECK(inputs == 2);
+
+    // The next track starts right. An older project does not move.
+    const auto next = std::make_unique<PluginProcessor>(fixture.presetFolder.folder());
+    CHECK(next->soundCard() == SoundCard::steinbergUr12);
+    CHECK(std::abs(get(*next, Parameter::inputTrim) + 1.28f) < 0.02f);
+    next->setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+    CHECK(std::abs(get(*next, Parameter::inputTrim) - 3.0f) < 0.001f);
+
+    // Another window chooses: this one says so the next time the guide opens.
+    next->chooseSoundCard(SoundCard::focusrite);
+    auto* guide = findChild<InputGuide>(*editor, [](const InputGuide&) { return true; });
+    REQUIRE(guide != nullptr);
+    guide->setVisible(false);
+    guide->setVisible(true);
+    CHECK(focusrite->getToggleState());
+    steinberg->onClick();
+
+    focusrite->onClick();
+    CHECK(fixture.plugin.soundCard() == SoundCard::focusrite);
+    CHECK(get(fixture.plugin, Parameter::inputTrim) == 0.0f);
+}
+
+TEST_CASE("a damaged file of the audio interface is a Focusrite") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const TemporaryFolder folder;
+    REQUIRE(folder.folder().createDirectory().wasOk());
+    const auto file = folder.folder().getSiblingFile("sound-card.txt");
+    REQUIRE(file.replaceWithData("\0\xff\xfe steinberg", 13));
+    const auto plugin = std::make_unique<PluginProcessor>(folder.folder());
+    CHECK(plugin->soundCard() == silverland::SoundCard::focusrite);
+    CHECK(get(*plugin, Parameter::inputTrim) == 0.0f);
+}
+
 TEST_CASE("the size of the window is kept, and an undo in the host does not touch it") {
     Fixture fixture;
     fixture.plugin.editorWidth = 1400;
@@ -810,7 +880,8 @@ TEST_CASE("write pictures of the editor", "[.][snapshot]") {
     juce::MessageManager::getInstance()->runDispatchLoop();
     auto& window = dynamic_cast<PluginEditor&>(*editor);
     auto* tuner = findChild<TunerPanel>(window, [](const TunerPanel&) { return true; });
-    for (int page = 0; page <= Header::pageCount + 1; ++page) {
+    auto* guide = findChild<InputGuide>(window, [](const InputGuide&) { return true; });
+    for (int page = 0; page <= Header::pageCount + 2; ++page) {
         if (page < Header::pageCount) {
             window.showPage(page);
         } else if (page == Header::pageCount) {
@@ -822,7 +893,11 @@ TEST_CASE("write pictures of the editor", "[.][snapshot]") {
             for (int i = 0; i < 30; ++i)
                 tuner->refresh();
         } else {
+            fixture.plugin.chooseSoundCard(page == Header::pageCount + 1
+                                               ? silverland::SoundCard::focusrite
+                                               : silverland::SoundCard::steinbergUr12);
             tuner->setVisible(false);
+            guide->setVisible(false);
             window.showGuide();
         }
         juce::Image image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true,

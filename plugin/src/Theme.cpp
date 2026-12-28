@@ -92,9 +92,14 @@ void Theme::drawPopupMenuBackground(juce::Graphics& graphics, int width, int hei
 void Theme::drawButtonBackground(juce::Graphics& graphics, juce::Button& button,
                                  const juce::Colour&, bool isHighlighted, bool isDown) {
     const auto area = button.getLocalBounds().toFloat().reduced(0.5f);
-    graphics.setColour(white.withAlpha(isDown ? 0.24f : isHighlighted ? 0.16f : 0.08f));
+    // One choice among several: the present one is lit.
+    const bool isChosen = button.getRadioGroupId() != 0 && button.getToggleState();
+    graphics.setColour(isChosen ? ice.withAlpha(0.28f)
+                                : white.withAlpha(isDown          ? 0.24f
+                                                  : isHighlighted ? 0.16f
+                                                                  : 0.08f));
     graphics.fillRoundedRectangle(area, 5.0f);
-    graphics.setColour(white.withAlpha(0.22f));
+    graphics.setColour(isChosen ? ice : white.withAlpha(0.22f));
     graphics.drawRoundedRectangle(area, 5.0f, 1.0f);
 }
 

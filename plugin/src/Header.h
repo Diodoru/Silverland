@@ -20,6 +20,8 @@ public:
 
     void paint(juce::Graphics& graphics) override;
     void refresh(const PluginProcessor::Levels& levels);
+    /// A double click on the Input brings it where the audio interface wants it.
+    void followSoundCard();
     void showPage(int page);
 
     std::function<void(int)> onPage;

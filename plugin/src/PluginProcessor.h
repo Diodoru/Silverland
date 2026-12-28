@@ -6,6 +6,7 @@
 #include "silverland/dsp/FaultGuard.h"
 #include "silverland/dsp/Panel.h"
 #include "silverland/dsp/SmoothedGain.h"
+#include "silverland/dsp/SoundCard.h"
 #include "silverland/dsp/StudioReverb.h"
 #include "silverland/dsp/TapeEcho.h"
 
@@ -54,6 +55,12 @@ public:
     juce::AudioProcessorValueTreeState& parameters() { return m_parameters; }
     PresetLibrary& presets() { return m_presets; }
 
+    /// The audio interface of this computer. It is kept beside the presets and not in the project,
+    /// which only holds the Input.
+    [[nodiscard]] silverland::SoundCard soundCard() const;
+    /// Remembers it, and turns the Input to the right place.
+    void chooseSoundCard(silverland::SoundCard card);
+
     static constexpr float lowestFork = 425.0f;
     static constexpr float highestFork = 455.0f;
 
@@ -83,6 +90,8 @@ public:
 private:
     silverland::Panel panel() const noexcept;
     void timerCallback() override;
+    juce::File soundCardFile() const;
+    void turnInputFor(silverland::SoundCard card);
     void updateControls() noexcept;
     void raiseCurtain() noexcept;
     void remember(std::span<const float> guitar) noexcept;

@@ -12,6 +12,7 @@
 using silverland::Panel;
 using silverland::Parameter;
 using silverland::ParameterSpec;
+using silverland::SoundCard;
 
 namespace {
 
@@ -27,6 +28,10 @@ const juce::Identifier tuningForkProperty{"tuningFork"};
 constexpr int stateVersion = 3;
 
 constexpr int microphoneChecksPerSecond = 15;
+
+/// What the file of the audio interface says. Anything else is a Focusrite.
+constexpr const char* steinbergUr12Name = "steinberg-ur12";
+constexpr const char* focusriteName = "focusrite";
 
 /// The version of the plugin that introduced the parameters. JUCE wants it, only AU uses it.
 constexpr int versionHint = 1;
@@ -157,11 +162,37 @@ PluginProcessor::PluginProcessor(const juce::File& presetFolder)
     for (std::size_t i = 0; i < m_values.size(); ++i)
         m_values[i] = m_parameters.getRawParameterValue(silverland::parameterSpecs[i].id);
     m_presets.load(0);
+    // A new instance starts right for this computer. A project then brings its own Input.
+    if (const auto card = soundCard(); card != SoundCard::focusrite)
+        turnInputFor(card);
     startTimerHz(microphoneChecksPerSecond);
 }
 
 PluginProcessor::~PluginProcessor() {
     stopTimer();
+}
+
+juce::File PluginProcessor::soundCardFile() const {
+    return m_presets.folder().getSiblingFile("sound-card.txt");
+}
+
+SoundCard PluginProcessor::soundCard() const {
+    return soundCardFile().loadFileAsString().trim() == steinbergUr12Name ? SoundCard::steinbergUr12
+                                                                          : SoundCard::focusrite;
+}
+
+void PluginProcessor::chooseSoundCard(SoundCard card) {
+    // If it cannot be written, the Input is right all the same, but nothing remembers the choice.
+    if (const auto file = soundCardFile(); file.getParentDirectory().createDirectory().wasOk())
+        file.replaceWithText(card == SoundCard::steinbergUr12 ? steinbergUr12Name : focusriteName);
+    turnInputFor(card);
+}
+
+void PluginProcessor::turnInputFor(SoundCard card) {
+    auto* input = m_parameters.getParameter(silverland::spec(Parameter::inputTrim).id);
+    input->beginChangeGesture();
+    input->setValueNotifyingHost(input->convertTo0to1(silverland::inputTrimFor(card)));
+    input->endChangeGesture();
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
