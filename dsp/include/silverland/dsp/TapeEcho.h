@@ -46,20 +46,29 @@ private:
     struct Wear {
         OnePole lows, highs, moreHighs;
     };
+    void setTone(float bass, float treble) noexcept SILVERLAND_NONBLOCKING;
     float wearOut(Wear& wear, float sample) const noexcept SILVERLAND_NONBLOCKING;
 
     double m_sampleRate = 48000.0;
     EchoControls m_controls;
+    EchoMode m_mode = EchoMode::single;
     std::array<DelayLine, 2> m_tape;
     std::array<Wear, 2> m_wear;
 
     double m_delay = 0.0;
+    double m_followedDelay = 0.0;
     double m_delayCoefficient = 1.0;
     double m_wowPhase = 0.0;
     double m_flutterPhase = 0.0;
 
     // Each knob slides, so that nothing clicks.
-    SmoothedGain m_power, m_dry, m_wet, m_feedback, m_width, m_drive, m_modulation;
+    SmoothedGain m_power, m_dry, m_wet, m_feedback, m_width, m_drive, m_modulation, m_bass,
+        m_treble;
+    float m_heardBass = 5.0f;
+    float m_heardTreble = 5.0f;
+    int m_samplesToNextControl = 0;
+    /// Falls to zero to change modes: the heads move, on the tape as well, without a click.
+    SmoothedGain m_door;
     bool m_isEmpty = true;
 };
 

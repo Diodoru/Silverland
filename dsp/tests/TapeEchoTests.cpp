@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <span>
 #include <vector>
@@ -197,4 +199,186 @@ TEST_CASE("switched off and on again, the echo has forgotten everything") {
     Sound again(24000);
     echo->process(again.left, again.right);
     CHECK(loudest(again.left) == 0.0f);
+}
+
+namespace {
+
+std::vector<float> tone(double hertz, float level, std::size_t length) {
+    std::vector<float> samples(length);
+    for (std::size_t i = 0; i < length; ++i)
+        samples[i] = level * static_cast<float>(std::sin(2 * std::numbers::pi * hertz *
+                                                         static_cast<double>(i) / 48000));
+    return samples;
+}
+
+/// Level of one frequency over the last half second.
+double levelOf(const std::vector<float>& samples, double hertz) {
+    double real = 0.0;
+    double imaginary = 0.0;
+    for (std::size_t i = samples.size() - 24000; i < samples.size(); ++i) {
+        const double angle = 2 * std::numbers::pi * hertz * static_cast<double>(i) / 48000;
+        real += static_cast<double>(samples[i]) * std::cos(angle);
+        imaginary += static_cast<double>(samples[i]) * std::sin(angle);
+    }
+    return std::hypot(real, imaginary) / 12000;
+}
+
+/// The echo alone, without the guitar.
+std::vector<float> repeatsOf(EchoControls controls, double hertz, float level = 0.3f) {
+    controls.on = true;
+    controls.milliseconds = 100.0f;
+    controls.feedback = 0.0f;
+    controls.modulation = 0.0f;
+    controls.mix = 10.0f;
+    const auto echo = makeEcho(controls);
+    auto left = tone(hertz, level, 48000);
+    auto right = left;
+    echo->process(left, right);
+    return left;
+}
+
+} // namespace
+
+// A click is a sudden bend of the wave: its second difference. The tone alone makes 0.0002.
+TEST_CASE("no control of the echo clicks, even when a preset makes it jump") {
+    constexpr EchoControls base{
+        .on = true, .milliseconds = 300.0f, .modulation = 0.0f, .mix = 5.0f};
+    std::vector<EchoControls> others(13, base);
+    others[0].mode = EchoMode::twoHeads;
+    others[1].mode = EchoMode::pingPong;
+    others[2].feedback = 9.0f;
+    others[3].drive = 10.0f;
+    others[4].bass = 0.0f;
+    others[5].treble = 0.0f;
+    others[6].treble = 10.0f;
+    others[7].width = 10.0f;
+    others[8].width = 0.0f;
+    others[9].mix = 10.0f;
+    others[10].on = false;
+    others[11].modulation = 10.0f;
+    others[12].milliseconds = 700.0f;
+    for (std::size_t i = 0; i < others.size(); ++i)
+        for (const bool isBack : {false, true}) {
+            CAPTURE(i, isBack);
+            const auto echo = makeEcho(isBack ? others[i] : base);
+            auto left = tone(220.0, 0.2f, 96000);
+            auto right = left;
+            echo->process(std::span(left).first(48000), std::span(right).first(48000));
+            echo->setControls(isBack ? base : others[i]);
+            echo->process(std::span(left).subspan(48000), std::span(right).subspan(48000));
+            float sharpest = 0.0f;
+            for (const auto* side : {&left, &right})
+                for (std::size_t k = 47990; k < side->size(); ++k)
+                    sharpest = std::max(sharpest,
+                                        std::abs((*side)[k] - 2 * (*side)[k - 1] + (*side)[k - 2]));
+            CHECK(sharpest < 0.006f);
+        }
+}
+
+TEST_CASE("each knob of the echo does what its name says") {
+    // Drive: the third harmonic of a firm note.
+    const auto harmonic = [](float drive) {
+        const auto sound = repeatsOf({.drive = drive}, 200.0, 0.5f);
+        return levelOf(sound, 600.0) / levelOf(sound, 200.0);
+    };
+    CHECK(harmonic(10.0f) > 3 * harmonic(0.0f));
+    CHECK(levelOf(repeatsOf({.bass = 10.0f}, 80.0), 80.0) >
+          2 * levelOf(repeatsOf({.bass = 0.0f}, 80.0), 80.0));
+    CHECK(levelOf(repeatsOf({.treble = 10.0f}, 5000.0), 5000.0) >
+          4 * levelOf(repeatsOf({.treble = 0.0f}, 5000.0), 5000.0));
+
+    // Width: closed, both sides are the same. Open, one is late.
+    const auto difference = [](float width) {
+        const auto echo = makeEcho(
+            {.on = true, .milliseconds = 100.0f, .modulation = 0.0f, .width = width, .mix = 5.0f});
+        Sound sound(24000);
+        burst(sound);
+        echo->process(sound.left, sound.right);
+        float largest = 0.0f;
+        for (std::size_t i = 0; i < sound.left.size(); ++i)
+            largest = std::max(largest, std::abs(sound.left[i] - sound.right[i]));
+        return largest;
+    };
+    CHECK(difference(0.0f) == 0.0f);
+    CHECK(difference(10.0f) > 0.05f);
+}
+
+TEST_CASE("the second head plays the dotted note, before the first") {
+    const auto echo = makeEcho({.on = true,
+                                .mode = EchoMode::twoHeads,
+                                .milliseconds = 400.0f,
+                                .feedback = 0.0f,
+                                .modulation = 0.0f,
+                                .width = 10.0f,
+                                .mix = 5.0f});
+    Sound sound(24000);
+    sound.left[0] = sound.right[0] = 0.5f;
+    echo->process(sound.left, sound.right);
+    const auto timeOfTheRepeat = [](const std::vector<float>& side) {
+        const auto late = std::span(side).subspan(4800);
+        const auto top =
+            std::ranges::max_element(late, {}, [](float sample) { return std::abs(sample); });
+        return 100 + static_cast<double>(top - late.begin()) / 48;
+    };
+    CHECK_THAT(timeOfTheRepeat(sound.left), WithinAbs(400.0, 1.0));
+    CHECK_THAT(timeOfTheRepeat(sound.right), WithinAbs(300.0, 1.0));
+}
+
+TEST_CASE("the wow of the tape bends the pitch, and stays musical") {
+    const auto echo = makeEcho(
+        {.on = true, .milliseconds = 100.0f, .feedback = 0.0f, .modulation = 10.0f, .mix = 10.0f});
+    auto left = tone(1000.0, 0.2f, 144000);
+    auto right = left;
+    echo->process(left, right);
+    // The pitch, from the time between two rises through zero, ten periods apart.
+    std::vector<double> rises;
+    for (std::size_t i = 24000; i < left.size(); ++i)
+        if (left[i - 1] < 0 && left[i] >= 0)
+            rises.push_back(static_cast<double>(i) -
+                            static_cast<double>(left[i]) /
+                                static_cast<double>(left[i] - left[i - 1]));
+    double deepest = 0.0;
+    for (std::size_t i = 10; i < rises.size(); ++i)
+        deepest = std::max(deepest, std::abs(480 / (rises[i] - rises[i - 10]) - 1));
+    CHECK(deepest > 0.007);
+    CHECK(deepest < 0.02); // a third of a semitone
+}
+
+TEST_CASE("switched on, the echo starts at its new time at once") {
+    auto controls = busy;
+    controls.on = false;
+    controls.mode = EchoMode::single;
+    controls.modulation = 0.0f;
+    controls.milliseconds = 1200.0f;
+    const auto echo = makeEcho(controls);
+    Sound before(4800);
+    echo->process(before.left, before.right);
+    controls.on = true;
+    controls.milliseconds = 115.0f;
+    echo->setControls(controls);
+    const auto late = [&] {
+        Sound sound(24000);
+        burst(sound);
+        echo->process(sound.left, sound.right);
+        return sound;
+    }();
+    CHECK(loudest(std::span(late.left).subspan(600, 4800)) < 1.0e-6f);
+    CHECK(loudest(std::span(late.left).subspan(5520, 600)) > 0.01f);
+}
+
+TEST_CASE("a value that is not a number leaves the echo with a reset") {
+    const auto echo = makeEcho(busy);
+    Sound sound(4800);
+    sound.left[100] = std::numeric_limits<float>::quiet_NaN();
+    echo->process(sound.left, sound.right);
+    echo->reset();
+    Sound after(48000);
+    burst(after);
+    const auto fresh = makeEcho(busy);
+    Sound reference(48000);
+    burst(reference);
+    echo->process(after.left, after.right);
+    fresh->process(reference.left, reference.right);
+    CHECK(after.left == reference.left);
+    CHECK(after.right == reference.right);
 }

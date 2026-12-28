@@ -8,7 +8,8 @@ namespace silverland {
 
 namespace {
 
-constexpr double glideSeconds = 0.12;
+constexpr double glideSeconds = 0.08;
+constexpr int samplesPerControl = 8;
 constexpr double wowHertz = 0.7;
 constexpr double flutterHertz = 6.3;
 constexpr double wowSeconds = 0.0022;
@@ -35,8 +36,8 @@ void TapeEcho::prepare(double sampleRate) {
     for (DelayLine& tape : m_tape)
         tape.prepare(longestDelay);
     m_delayCoefficient = 1 - std::exp(-1 / (glideSeconds * sampleRate));
-    for (SmoothedGain* gain :
-         {&m_power, &m_dry, &m_wet, &m_feedback, &m_width, &m_drive, &m_modulation})
+    for (SmoothedGain* gain : {&m_power, &m_dry, &m_wet, &m_feedback, &m_width, &m_drive,
+                               &m_modulation, &m_bass, &m_treble, &m_door})
         gain->prepare(sampleRate);
     setControls(m_controls);
     reset();
@@ -50,12 +51,12 @@ void TapeEcho::reset() noexcept SILVERLAND_NONBLOCKING {
         wear.highs.reset();
         wear.moreHighs.reset();
     }
-    for (SmoothedGain* gain :
-         {&m_power, &m_dry, &m_wet, &m_feedback, &m_width, &m_drive, &m_modulation})
+    for (SmoothedGain* gain : {&m_power, &m_dry, &m_wet, &m_feedback, &m_width, &m_drive,
+                               &m_modulation, &m_bass, &m_treble})
         gain->reset();
-    m_delay = static_cast<double>(m_controls.milliseconds) / 1000 * m_sampleRate;
     m_wowPhase = 0.0;
     m_flutterPhase = 0.0;
+    m_samplesToNextControl = 0;
     m_isEmpty = true;
 }
 
@@ -68,11 +69,19 @@ void TapeEcho::setControls(const EchoControls& controls) noexcept SILVERLAND_NON
     m_wet.setTarget(std::min(1.0f, mix));
     m_feedback.setTarget(controls.feedback / 10 * strongestFeedback);
     m_width.setTarget(controls.width / 10);
-    m_drive.setTarget(0.6f + controls.drive * controls.drive * 0.06f);
+    m_drive.setTarget(1.0f + controls.drive * controls.drive * 0.06f);
     m_modulation.setTarget(controls.modulation * controls.modulation / 100);
+    m_bass.setTarget(controls.bass);
+    m_treble.setTarget(controls.treble);
+}
+
+void TapeEcho::setTone(float bass, float treble) noexcept SILVERLAND_NONBLOCKING {
+    m_heardBass = bass;
+    m_heardTreble = treble;
+    const double lowest = frequency(10 - bass, 30.0, 500.0);
+    const double highest = frequency(treble, 1200.0, 12000.0);
     for (Wear& wear : m_wear) {
-        wear.lows.setFrequency(frequency(10 - controls.bass, 30.0, 500.0), m_sampleRate);
-        const double highest = frequency(controls.treble, 1200.0, 12000.0);
+        wear.lows.setFrequency(lowest, m_sampleRate);
         wear.highs.setFrequency(highest, m_sampleRate);
         wear.moreHighs.setFrequency(1.5 * highest, m_sampleRate);
     }
@@ -96,19 +105,38 @@ void TapeEcho::process(std::span<float> left,
         const float width = m_width.next();
         const float drive = m_drive.next();
         const auto modulation = static_cast<double>(m_modulation.next());
+        const float bass = m_bass.next();
+        const float treble = m_treble.next();
 
         if (!m_controls.on && power < silent) {
             // Wiped once, then left alone: a switched off echo costs nothing.
-            if (!m_isEmpty) {
-                const EchoControls controls = m_controls;
+            if (!m_isEmpty)
                 reset();
-                m_controls = controls;
-            }
             continue;
         }
-        m_isEmpty = false;
+        if (m_isEmpty) {
+            // Nothing is on the tape yet: no need to slide from the former time, or mode.
+            m_isEmpty = false;
+            m_delay = m_followedDelay = target;
+            setTone(bass, treble);
+            m_mode = m_controls.mode;
+            m_door.setTarget(1.0f);
+            m_door.reset();
+        }
+        m_door.setTarget(m_mode == m_controls.mode ? 1.0f : 0.0f);
+        const float door = m_door.next();
+        if (door < silent)
+            m_mode = m_controls.mode;
 
-        m_delay += m_delayCoefficient * (target - m_delay);
+        if (--m_samplesToNextControl <= 0) {
+            m_samplesToNextControl = samplesPerControl;
+            if (bass != m_heardBass || treble != m_heardTreble)
+                setTone(bass, treble);
+        }
+
+        // Twice in a row: the motor takes some time to change its speed too.
+        m_followedDelay += m_delayCoefficient * (target - m_followedDelay);
+        m_delay += m_delayCoefficient * (m_followedDelay - m_delay);
         m_wowPhase += wowStep;
         m_flutterPhase += flutterStep;
         if (m_wowPhase > 2 * std::numbers::pi)
@@ -125,14 +153,14 @@ void TapeEcho::process(std::span<float> left,
         const float second = m_tape[1].at(m_delay + otherWow + flutter);
 
         const auto record = [&](std::size_t track, float sample) {
-            const float worn = wearOut(m_wear[track], sample);
+            const float worn = wearOut(m_wear[track], door * sample);
             m_tape[track].write(std::tanh(drive * worn) / drive);
         };
 
         float echoLeft = 0.0f;
         float echoRight = 0.0f;
         const float middle = (left[i] + right[i]) / 2 * power;
-        switch (m_controls.mode) {
+        switch (m_mode) {
         case EchoMode::pingPong: {
             // The guitar enters on one side only, and each repeat crosses over.
             record(0, middle + feedback * second);
@@ -154,17 +182,18 @@ void TapeEcho::process(std::span<float> left,
             break;
         }
         case EchoMode::single:
-            // The wider, the later the second side: up to 18 ms, a doubling more than an echo.
-            record(0, left[i] * power + feedback * first);
-            record(1, right[i] * power + feedback * second);
+            // The wider, the later the second side: up to 18 ms, a doubling more than an echo. Read
+            // before anything is recorded, as the first side: closed, they are the same.
             echoLeft = first;
             echoRight = m_tape[1].at(m_delay + otherWow + flutter +
                                      0.018 * static_cast<double>(width) * m_sampleRate);
+            record(0, left[i] * power + feedback * first);
+            record(1, right[i] * power + feedback * second);
             break;
         }
 
-        left[i] = dry * left[i] + wet * echoLeft;
-        right[i] = dry * right[i] + wet * echoRight;
+        left[i] = dry * left[i] + wet * door * echoLeft;
+        right[i] = dry * right[i] + wet * door * echoRight;
     }
 }
 

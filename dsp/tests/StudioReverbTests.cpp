@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -85,6 +86,7 @@ TEST_CASE("a switched off reverb changes nothing at all") {
     CHECK(sound.right == original);
 }
 
+/// Not the shimmer: its octave keeps feeding the tail, which lasts longer than the control says.
 TEST_CASE("the tail lasts what the control says, at every rate") {
     const auto mode = GENERATE(ReverbMode::room, ReverbMode::plate, ReverbMode::hall);
     const float decay = GENERATE(1.0f, 4.0f);
@@ -104,13 +106,16 @@ TEST_CASE("the tail lasts what the control says, at every rate") {
 TEST_CASE("each room has its own character") {
     // How the sound begins: the share of the energy that comes in the first 30 ms.
     const auto early = [](ReverbMode mode) {
-        const auto response = impulseResponse(open(mode, 2.0f), 2.0);
+        auto controls = open(mode, 2.0f);
+        controls.highCutHertz = 1000.0f;
+        const auto response = impulseResponse(controls, 2.0);
         return energy(response.left, 0.0, 0.03) / energy(response.left, 0.0, 2.0);
     };
     const double room = early(ReverbMode::room);
     const double plate = early(ReverbMode::plate);
     const double hall = early(ReverbMode::hall);
     const double shimmer = early(ReverbMode::shimmer);
+    CAPTURE(room, plate, hall, shimmer);
     CHECK(room > 2 * hall);
     CHECK(hall > 1.2 * shimmer);
     CHECK(plate > 2 * shimmer);
@@ -141,6 +146,91 @@ TEST_CASE("each room has its own character") {
         return around;
     };
     CHECK(octave(ReverbMode::shimmer) > 20 * octave(ReverbMode::hall));
+}
+
+namespace {
+
+/// Energy of a sound at one frequency, over its last two seconds (Goertzel, Hann window).
+double energyAt(const std::vector<float>& samples, double frequency) {
+    constexpr std::size_t length = 96000;
+    const double turn = 2 * std::numbers::pi * frequency / 48000;
+    const double window = 2 * std::numbers::pi / static_cast<double>(length);
+    double last = 0.0;
+    double previous = 0.0;
+    const std::size_t start = samples.size() - length;
+    for (std::size_t i = 0; i < length; ++i) {
+        const double weight = 0.5 - 0.5 * std::cos(window * static_cast<double>(i));
+        const double next =
+            weight * static_cast<double>(samples[start + i]) + 2 * std::cos(turn) * last - previous;
+        previous = last;
+        last = next;
+    }
+    return last * last + previous * previous - 2 * std::cos(turn) * last * previous;
+}
+
+/// Time to lose 60 dB around a frequency, seen through a filter steep enough to hide the others.
+double decayAt(const std::vector<float>& response, double frequency) {
+    std::vector<double> band(response.begin(), response.end());
+    const double angle = 2 * std::numbers::pi * frequency / 48000;
+    const double alpha = std::sin(angle) / 4;
+    for (int pass = 0; pass < 4; ++pass) {
+        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        for (double& sample : band) {
+            const double y =
+                (alpha * (sample - x2) + 2 * std::cos(angle) * y1 - (1 - alpha) * y2) / (1 + alpha);
+            x2 = x1;
+            x1 = sample;
+            y2 = y1;
+            y1 = y;
+            sample = y;
+        }
+    }
+    const auto level = [&](double from) {
+        double sum = 1.0e-300;
+        for (auto i = static_cast<std::size_t>(from * 48000);
+             i < static_cast<std::size_t>((from + 0.2) * 48000); ++i)
+            sum += band[i] * band[i];
+        return decibels(sum);
+    };
+    return 60 * 0.5 / (level(0.25) - level(0.75));
+}
+
+} // namespace
+
+TEST_CASE("the octave of the shimmer is in tune, down to the low strings") {
+    const double note = GENERATE(110.0, 196.0);
+    CAPTURE(note);
+    auto controls = open(ReverbMode::shimmer, 4.0f);
+    const auto reverb = make(controls);
+    Sound sound(4.0);
+    for (std::size_t i = 0; i < sound.left.size(); ++i)
+        sound.left[i] = sound.right[i] = static_cast<float>(
+            0.2 * std::sin(2 * std::numbers::pi * note * static_cast<double>(i) / 48000));
+    reverb->process(sound.left, sound.right);
+    double inTune = 0.0;
+    double around = 0.0;
+    for (double f = 2 * note * std::exp2(-1.0 / 6); f < 2 * note * std::exp2(1.0 / 6); f += 0.5) {
+        const double energyHere = energyAt(sound.left, f);
+        around += energyHere;
+        if (std::abs(1200 * std::log2(f / (2 * note))) < 15)
+            inTune += energyHere;
+    }
+    CHECK(inTune > 0.7 * around);
+}
+
+TEST_CASE("the highs die sooner than the rest, less so on the plate") {
+    const auto ratio = [](ReverbMode mode) {
+        const auto response = impulseResponse(open(mode, 2.5f), 1.5);
+        return decayAt(response.left, 4000) / decayAt(response.left, 500);
+    };
+    const double room = ratio(ReverbMode::room);
+    const double plate = ratio(ReverbMode::plate);
+    const double hall = ratio(ReverbMode::hall);
+    CAPTURE(room, plate, hall);
+    CHECK(room < 0.5);
+    CHECK(hall < 0.55);
+    CHECK(plate > 1.3 * room);
+    CHECK(plate < 0.9);
 }
 
 TEST_CASE("the two sides are different, and about as loud") {
@@ -238,4 +328,113 @@ TEST_CASE("changing rooms, or closing the door, is silent and forgets the former
     Sound after(0.5);
     reverb->process(after.left, after.right);
     CHECK(loudest(std::span(after.left).last(9600)) == 0.0f);
+}
+
+// A click is a sudden bend of the wave: its second difference. The tone alone makes 0.0002.
+TEST_CASE("no control of the reverb clicks, even when a preset makes it jump") {
+    constexpr ReverbControls base{.on = true, .mode = ReverbMode::plate, .mix = 3.0f};
+    std::vector<ReverbControls> others(10, base);
+    others[0].highCutHertz = 1000.0f;
+    others[1].highCutHertz = 16000.0f;
+    others[2].lowCutHertz = 1000.0f;
+    others[3].lowCutHertz = 20.0f;
+    others[4].decaySeconds = 0.3f;
+    others[5].decaySeconds = 12.0f;
+    others[6].preDelayMilliseconds = 250.0f;
+    others[7].mode = ReverbMode::hall;
+    others[8].on = false;
+    others[9].mix = 10.0f;
+    for (std::size_t i = 0; i < others.size(); ++i)
+        for (const bool isBack : {false, true}) {
+            CAPTURE(i, isBack);
+            const auto reverb = make(isBack ? others[i] : base);
+            Sound sound(1.2);
+            for (std::size_t k = 0; k < sound.left.size(); ++k)
+                sound.left[k] = sound.right[k] = static_cast<float>(
+                    0.2 * std::sin(2 * std::numbers::pi * 220 * static_cast<double>(k) / 48000));
+            const std::span left(sound.left);
+            const std::span right(sound.right);
+            reverb->process(left.first(33600), right.first(33600));
+            reverb->setControls(isBack ? base : others[i]);
+            reverb->process(left.subspan(33600), right.subspan(33600));
+            float sharpest = 0.0f;
+            for (const auto side : {left, right})
+                for (std::size_t k = 33590; k < side.size(); ++k)
+                    sharpest =
+                        std::max(sharpest, std::abs(side[k] - 2 * side[k - 1] + side[k - 2]));
+            CHECK(sharpest < 0.004f);
+        }
+}
+
+TEST_CASE("the decay answers while the tail rings") {
+    const auto tail = [](float before, float after) {
+        const auto reverb = make(open(ReverbMode::hall, before));
+        Sound sound(1.5);
+        sound.left[0] = sound.right[0] = 1.0f;
+        const std::span left(sound.left);
+        const std::span right(sound.right);
+        reverb->process(left.first(12000), right.first(12000));
+        reverb->setControls(open(ReverbMode::hall, after));
+        reverb->process(left.subspan(12000), right.subspan(12000));
+        return decibels(energy(sound.left, 1.0, 1.5));
+    };
+    const double kept = tail(4.0f, 4.0f);
+    CHECK(tail(4.0f, 0.5f) < kept - 40);
+    CHECK(tail(0.5f, 4.0f) > tail(0.5f, 0.5f) + 30);
+}
+
+TEST_CASE("the reverb waits for the pre-delay") {
+    const auto start = [](float preDelay) {
+        auto controls = open(ReverbMode::plate, 2.0f);
+        controls.preDelayMilliseconds = preDelay;
+        const auto response = impulseResponse(controls, 0.5);
+        const float threshold = 0.05f * loudest(std::span(response.left).subspan(1));
+        std::size_t first = 1; // the sample 0 is the dry sound
+        while (std::abs(response.left[first]) < threshold)
+            ++first;
+        return static_cast<double>(first) / 48;
+    };
+    const double none = start(0.0f);
+    CHECK(none < 60.0);
+    CHECK(std::abs(start(120.0f) - none - 120) < 1.0);
+}
+
+TEST_CASE("the reverb does not care about the blocks while its controls move") {
+    const auto play = [](std::size_t length) {
+        const auto reverb = make(open(ReverbMode::hall, 1.0f));
+        Sound sound(0.6);
+        for (std::size_t i = 0; i < 4800; ++i)
+            sound.left[i] = sound.right[i] = 0.3f * std::sin(static_cast<float>(i) * 0.05f);
+        for (std::size_t start = 0; start < sound.left.size(); start += length) {
+            if (start == 9600)
+                reverb->setControls(
+                    {.on = true, .mode = ReverbMode::hall, .decaySeconds = 6.0f, .mix = 5.0f});
+            reverb->process(std::span(sound.left).subspan(start, length),
+                            std::span(sound.right).subspan(start, length));
+        }
+        return sound;
+    };
+    const auto reference = play(9600);
+    for (const std::size_t length : {1u, 5u, 300u}) {
+        const auto sound = play(length);
+        CHECK(sound.left == reference.left);
+        CHECK(sound.right == reference.right);
+    }
+}
+
+TEST_CASE("a value that is not a number leaves the reverb with a reset") {
+    const auto controls = open(ReverbMode::shimmer, 3.0f);
+    const auto broken = make(controls);
+    Sound fault(0.1);
+    fault.left[100] = std::numeric_limits<float>::quiet_NaN();
+    broken->process(fault.left, fault.right);
+    broken->reset();
+    const auto fresh = make(controls);
+    Sound after(1.0);
+    after.left[0] = after.right[0] = 1.0f;
+    auto reference = after;
+    broken->process(after.left, after.right);
+    fresh->process(reference.left, reference.right);
+    CHECK(after.left == reference.left);
+    CHECK(after.right == reference.right);
 }

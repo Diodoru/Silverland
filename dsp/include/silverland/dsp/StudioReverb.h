@@ -56,18 +56,22 @@ private:
         std::size_t length = 1;
         float process(float input, float gain) noexcept SILVERLAND_NONBLOCKING;
     };
-    /// Second-order filters for the cuts of the wet sound.
+    /// Second-order filters for the cuts of the wet sound. They remember what went in and out,
+    /// which stays true when their frequency moves. In double precision, for the lowest ones.
     struct Cut {
-        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-        float state1 = 0.0f, state2 = 0.0f;
-        float process(float input) noexcept SILVERLAND_NONBLOCKING;
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        double process(double input) noexcept SILVERLAND_NONBLOCKING;
     };
 
     void enter(ReverbMode mode) noexcept SILVERLAND_NONBLOCKING;
     void empty() noexcept SILVERLAND_NONBLOCKING;
+    void settle() noexcept SILVERLAND_NONBLOCKING;
+    void glide() noexcept SILVERLAND_NONBLOCKING;
     void setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING;
-    void setCuts() noexcept SILVERLAND_NONBLOCKING;
+    void setCuts(double low, double high) noexcept SILVERLAND_NONBLOCKING;
     float octaveUp(float input) noexcept SILVERLAND_NONBLOCKING;
+    double bestOffset(double from, double reference) const noexcept SILVERLAND_NONBLOCKING;
 
     double m_sampleRate = 48000.0;
     ReverbControls m_controls;
@@ -80,11 +84,18 @@ private:
     std::array<Line, lineCount> m_lines;
     std::array<double, lineCount> m_phases{};
     double m_decay = 2.5;
+    double m_lowCut = 150.0;
+    double m_highCut = 6000.0;
+    double m_glideCoefficient = 1.0;
     float m_level = 1.0f;
     int m_samplesToNextControl = 0;
 
     DelayLine m_octave;
-    double m_octavePhase = 0.0;
+    struct OctaveHead {
+        double phase = 0.0;
+        double offset = 0.0;
+    };
+    std::array<OctaveHead, 2> m_octaveHeads{};
     OnePole m_octaveTone;
     OnePole m_octaveLows;
     float m_octaveGain = 0.0f;

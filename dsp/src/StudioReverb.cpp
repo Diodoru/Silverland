@@ -28,7 +28,7 @@ struct Room {
 
 constexpr std::array<Room, 4> rooms{{
     // Close walls: clear reflections first, then a short and dark tail.
-    {0.42, 0.55, 0.60f, 0.75f, 0.45, 0.35, 0.00005, 0.0f, 0.48f},
+    {0.42, 0.55, 0.60f, 0.75f, 0.45, 0.35, 0.00025, 0.0f, 0.48f},
     // A sheet of steel: dense at once, bright, no reflection.
     {0.62, 1.00, 0.72f, 0.00f, 1.00, 0.75, 0.00018, 0.0f, 0.61f},
     // Far walls: a few late reflections, a slow and warm bloom.
@@ -56,8 +56,12 @@ constexpr std::array<Reflection, 8> reflections{{
 
 constexpr double largestSize = 1.5;
 constexpr double largestDiffuser = 1.9;
-constexpr double octaveWindowSeconds = 0.09;
-constexpr int samplesPerControl = 32;
+constexpr double brightnessHertz = 4000.0;
+constexpr double octaveWindowSeconds = 0.12;
+/// How far a head may move to fall in step with the other one: a period of the lowest note.
+constexpr double octaveSearchSeconds = 0.015;
+constexpr int samplesPerControl = 8;
+constexpr double glideSeconds = 0.02;
 constexpr float silent = 1.0e-4f;
 
 const Room& roomOf(ReverbMode mode) noexcept SILVERLAND_NONBLOCKING {
@@ -73,10 +77,12 @@ float StudioReverb::Diffuser::process(float input, float gain) noexcept SILVERLA
     return delayed + gain * inside;
 }
 
-float StudioReverb::Cut::process(float input) noexcept SILVERLAND_NONBLOCKING {
-    const float output = b0 * input + state1;
-    state1 = b1 * input - a1 * output + state2;
-    state2 = b2 * input - a2 * output;
+double StudioReverb::Cut::process(double input) noexcept SILVERLAND_NONBLOCKING {
+    const double output = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = input;
+    y2 = y1;
+    y1 = output;
     return output;
 }
 
@@ -93,11 +99,12 @@ void StudioReverb::prepare(double sampleRate) {
             m_diffusers[side][i].delay.prepare(samples(diffuserSeconds[side][i] * largestDiffuser));
     for (std::size_t i = 0; i < lineCount; ++i)
         m_lines[i].delay.prepare(samples(lineSeconds[i] * largestSize + 0.002));
-    m_octave.prepare(samples(octaveWindowSeconds));
+    m_octave.prepare(samples(octaveWindowSeconds + octaveSearchSeconds + 0.02));
     m_octaveTone.setFrequency(4500.0, sampleRate);
     m_octaveLows.setFrequency(250.0, sampleRate);
 
     m_preDelayCoefficient = 1 - std::exp(-1 / (0.05 * sampleRate));
+    m_glideCoefficient = 1 - std::exp(-samplesPerControl / (glideSeconds * sampleRate));
     m_dry.prepare(sampleRate);
     m_wet.prepare(sampleRate);
     m_door.prepare(sampleRate);
@@ -111,7 +118,6 @@ void StudioReverb::reset() noexcept SILVERLAND_NONBLOCKING {
     m_wet.reset();
     m_door.setTarget(m_controls.on ? 1.0f : 0.0f);
     m_door.reset();
-    m_preDelaySamples = static_cast<double>(m_controls.preDelayMilliseconds) / 1000 * m_sampleRate;
     m_samplesToNextControl = 0;
 }
 
@@ -127,8 +133,8 @@ void StudioReverb::empty() noexcept SILVERLAND_NONBLOCKING {
     }
     for (auto& side : m_cuts)
         for (Cut& cut : side) {
-            cut.state1 = 0.0f;
-            cut.state2 = 0.0f;
+            cut.x1 = cut.x2 = 0.0;
+            cut.y1 = cut.y2 = 0.0;
         }
     m_octave.reset();
     m_octaveTone.reset();
@@ -150,22 +156,50 @@ void StudioReverb::enter(ReverbMode mode) noexcept SILVERLAND_NONBLOCKING {
         m_lines[i].length = lineSeconds[i] * room.size * m_sampleRate;
         m_phases[i] = static_cast<double>(i);
     }
-    m_octavePhase = 0.0;
+    m_octaveHeads = {{{0.0, 0.0}, {0.5, 0.0}}};
+}
+
+/// Nothing sounds yet: every control goes straight to its place.
+void StudioReverb::settle() noexcept SILVERLAND_NONBLOCKING {
+    m_preDelaySamples = static_cast<double>(m_controls.preDelayMilliseconds) / 1000 * m_sampleRate;
     setDecay(static_cast<double>(m_controls.decaySeconds));
-    setCuts();
+    setCuts(static_cast<double>(m_controls.lowCutHertz),
+            static_cast<double>(m_controls.highCutHertz));
+    m_isEmpty = false;
+}
+
+/// The controls that are too costly to compute at each sample move in small steps, evenly to the
+/// ear: a jump of the knob or of a preset does not click.
+void StudioReverb::glide() noexcept SILVERLAND_NONBLOCKING {
+    const auto towards = [&](double from, float target) {
+        const double ratio = static_cast<double>(target) / from;
+        return std::abs(ratio - 1) < 0.001 ? from : from * std::pow(ratio, m_glideCoefficient);
+    };
+    if (const double decay = towards(m_decay, m_controls.decaySeconds); decay != m_decay)
+        setDecay(decay);
+    const double low = towards(m_lowCut, m_controls.lowCutHertz);
+    const double high = towards(m_highCut, m_controls.highCutHertz);
+    if (low != m_lowCut || high != m_highCut)
+        setCuts(low, high);
 }
 
 /// Each line loses 60 dB in the decay time, its highs sooner.
 void StudioReverb::setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING {
     m_decay = seconds;
     const Room& room = roomOf(m_mode);
-    const double ratio = room.brightness;
+    const double cosine =
+        std::cos(2 * std::numbers::pi * std::min(brightnessHertz / m_sampleRate, 0.45));
     double kept = 0.0;
     for (Line& line : m_lines) {
         const double decades = -3 * line.length / (seconds * m_sampleRate);
         line.gain = static_cast<float>(std::pow(10.0, decades));
+        // The pole of a first-order low-pass that loses, at that frequency, what makes the highs
+        // die in their own time.
+        const double loss = std::pow(10.0, 2 * decades * (1 / room.brightness - 1));
+        const double b = 1 - loss * cosine;
+        const double c = 1 - loss;
         line.damping = static_cast<float>(
-            std::clamp(std::numbers::ln10 / 4 * decades * (1 - 1 / (ratio * ratio)), 0.0, 0.9));
+            c < 1.0e-9 ? 0.0 : (b - std::sqrt(std::max(b * b - c * c, 0.0))) / c);
         kept += static_cast<double>(line.gain) / lineCount;
     }
     // The longer the tail, the more it holds: without this the octave would build up for ever.
@@ -175,7 +209,9 @@ void StudioReverb::setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING {
     m_level = static_cast<float>(static_cast<double>(room.level) * std::pow(2.5 / seconds, 0.35));
 }
 
-void StudioReverb::setCuts() noexcept SILVERLAND_NONBLOCKING {
+void StudioReverb::setCuts(double low, double high) noexcept SILVERLAND_NONBLOCKING {
+    m_lowCut = low;
+    m_highCut = high;
     const auto design = [&](Cut& cut, double hertz, bool isLowCut) {
         const double angle =
             2 * std::numbers::pi * std::min(hertz, 0.45 * m_sampleRate) / m_sampleRate;
@@ -183,43 +219,79 @@ void StudioReverb::setCuts() noexcept SILVERLAND_NONBLOCKING {
         const double alpha = std::sin(angle) / std::numbers::sqrt2;
         const double scale = 1 / (1 + alpha);
         const double b1 = isLowCut ? -(1 + cosine) : 1 - cosine;
-        cut.b0 = static_cast<float>(std::abs(b1) / 2 * scale);
-        cut.b1 = static_cast<float>(b1 * scale);
+        cut.b0 = std::abs(b1) / 2 * scale;
+        cut.b1 = b1 * scale;
         cut.b2 = cut.b0;
-        cut.a1 = static_cast<float>(-2 * cosine * scale);
-        cut.a2 = static_cast<float>((1 - alpha) * scale);
+        cut.a1 = -2 * cosine * scale;
+        cut.a2 = (1 - alpha) * scale;
     };
     for (auto& side : m_cuts) {
-        design(side[0], static_cast<double>(m_controls.lowCutHertz), true);
-        design(side[1], static_cast<double>(m_controls.highCutHertz), false);
+        design(side[0], low, true);
+        design(side[1], high, false);
     }
 }
 
 void StudioReverb::setControls(const ReverbControls& controls) noexcept SILVERLAND_NONBLOCKING {
-    const bool hasNewCuts = controls.lowCutHertz != m_controls.lowCutHertz ||
-                            controls.highCutHertz != m_controls.highCutHertz;
     m_controls = controls;
-    if (hasNewCuts)
-        setCuts();
     // Up to half way only the reverb changes: the guitar keeps its level.
     const float mix = controls.mix / 5;
     m_dry.setTarget(controls.on ? std::min(1.0f, 2 - mix) : 1.0f);
     m_wet.setTarget(std::min(1.0f, mix));
 }
 
-/// Reads a short memory at double speed through two windows that take turns.
+/// Reads a short memory at double speed, with two heads that take turns. A head that starts again
+/// first looks for the place where the sound looks like what the other head is playing: otherwise
+/// the two would cancel each other on some notes, and the octave would be out of tune.
 float StudioReverb::octaveUp(float input) noexcept SILVERLAND_NONBLOCKING {
     m_octave.write(input);
     const double window = octaveWindowSeconds * m_sampleRate;
-    m_octavePhase += 1 / window;
-    if (m_octavePhase >= 1.0)
-        m_octavePhase -= 1.0;
-    const double other = m_octavePhase < 0.5 ? m_octavePhase + 0.5 : m_octavePhase - 0.5;
-    const auto head = [&](double phase) {
-        const double weight = std::sin(std::numbers::pi * phase);
-        return static_cast<float>(weight * weight) * m_octave.at(1 + (1 - phase) * (window - 4));
+    float sum = 0.0f;
+    for (std::size_t i = 0; i < m_octaveHeads.size(); ++i) {
+        OctaveHead& head = m_octaveHeads[i];
+        head.phase += 1 / window;
+        if (head.phase >= 1.0) {
+            head.phase -= 1.0;
+            const OctaveHead& other = m_octaveHeads[1 - i];
+            head.offset = bestOffset(window, other.offset + (1 - other.phase) * window);
+        }
+        const double weight = std::sin(std::numbers::pi * head.phase);
+        sum += static_cast<float>(weight * weight) *
+               m_octave.at(2 + head.offset + (1 - head.phase) * window);
+    }
+    return sum;
+}
+
+/// A fixed amount of work whatever the sample rate, so that no block is late.
+double StudioReverb::bestOffset(double from,
+                                double reference) const noexcept SILVERLAND_NONBLOCKING {
+    constexpr int offsets = 150;
+    constexpr int points = 64;
+    const double step = octaveSearchSeconds * m_sampleRate / offsets;
+    const double spacing = 0.0003 * m_sampleRate;
+    const auto sampleAt = [&](double delay) {
+        return m_octave.at(static_cast<std::size_t>(2 + delay));
     };
-    return head(m_octavePhase) + head(other);
+    std::array<float, points> pattern;
+    for (int k = 0; k < points; ++k)
+        pattern[static_cast<std::size_t>(k)] = sampleAt(reference + k * spacing);
+
+    double best = 0.0;
+    float highest = -1.0f;
+    for (int i = 0; i < offsets; ++i) {
+        float product = 0.0f;
+        float energy = 1.0e-9f;
+        for (int k = 0; k < points; ++k) {
+            const float sample = sampleAt(from + i * step + k * spacing);
+            product += sample * pattern[static_cast<std::size_t>(k)];
+            energy += sample * sample;
+        }
+        const float likeness = product / std::sqrt(energy);
+        if (likeness > highest) {
+            highest = likeness;
+            best = i * step;
+        }
+    }
+    return best;
 }
 
 void StudioReverb::process(std::span<float> left,
@@ -244,13 +316,11 @@ void StudioReverb::process(std::span<float> left,
             right[i] *= dry;
             continue;
         }
-        m_isEmpty = false;
-
+        if (m_isEmpty)
+            settle();
         if (--m_samplesToNextControl <= 0) {
             m_samplesToNextControl = samplesPerControl;
-            const auto target = static_cast<double>(m_controls.decaySeconds);
-            if (std::abs(target - m_decay) > 0.001 * target)
-                setDecay(m_decay + 0.05 * (target - m_decay));
+            glide();
         }
 
         const Room& room = roomOf(m_mode);
@@ -314,12 +384,13 @@ void StudioReverb::process(std::span<float> left,
         for (std::size_t k = 0; k < lineCount; ++k)
             m_lines[k].delay.write(matrixGain * lines[k] + entering[k % 2]);
 
+        const auto cut = [&](std::size_t side, float sample) {
+            auto& [low, high] = m_cuts[side];
+            return static_cast<float>(high.process(low.process(static_cast<double>(sample))));
+        };
         const float gain = wet * door * m_level;
-        left[i] = dry * left[i] +
-                  gain * m_cuts[0][1].process(m_cuts[0][0].process(0.35f * tailLeft + firstLeft));
-        right[i] =
-            dry * right[i] +
-            gain * m_cuts[1][1].process(m_cuts[1][0].process(0.35f * tailRight + firstRight));
+        left[i] = dry * left[i] + gain * cut(0, 0.35f * tailLeft + firstLeft);
+        right[i] = dry * right[i] + gain * cut(1, 0.35f * tailRight + firstRight);
     }
 }
 
