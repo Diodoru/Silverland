@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -361,7 +362,10 @@ public:
     Picture render(const char* scene, int width, int height, int samples, bool isLit,
                    ID3D11ShaderResourceView* ink, ID3D11ShaderResourceView* logo,
                    float pointsPerPixel) {
-        const auto shader = compile(scene);
+        // The compilation takes longer than anything else, and the lamps are not part of it.
+        auto& shader = m_shaders[scene];
+        if (shader == nullptr)
+            shader = compile(scene);
 
         D3D11_TEXTURE2D_DESC description{};
         description.Width = static_cast<UINT>(width);
@@ -548,6 +552,7 @@ private:
 
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_context;
+    std::map<std::string, ComPtr<ID3D11ComputeShader>> m_shaders;
 };
 
 // ---------------------------------------------------------------------------------------------

@@ -848,7 +848,7 @@ static const Lamp lamps[LAMP_COUNT] = {
     // A narrow one on the right, colder, for the edges of the metal.
     {float3(125, 62, 62), float3(10, 0, -18), float3(0, 42, 0), float3(0.55, 0.74, 1.0) * 9.0},
 #if defined(SCENE_PEDALS)
-    // The blue light of the wall, which reaches the floor from the top of the picture.
+    // A blue light above the picture, for the edges of the pedals.
     {float3(0, 42, 13), float3(34, 0, 0), float3(0, 3, 5), float3(0.06, 0.26, 1.0) * 34.0},
 #else
     // Two warm pools of light on the wall, behind the gear.
@@ -1183,21 +1183,19 @@ Surface describe(float3 p, float material, float3 view) {
 
 #if defined(SCENE_PEDALS)
     else if (id == FLOOR) {
-        // Dark oak boards, worn by the feet.
+        // The walnut of the other pictures. It is warmer here, because no warm lamp shines on it and
+        // the blue one is close.
         float board = floor((p.y + 100) / 6.4);
         float edge = abs(frac((p.y + 100) / 6.4) - 0.5);
         float3 q = float3(p.x + 37 * hash(float3(board, 1, 2)), p.y, 0);
         float end = abs(frac(q.x / 58) - 0.5);
-        s.colour = wood(q * 0.8, float3(0.020, 0.009, 0.005), float3(0.125, 0.056, 0.027),
+        s.colour = wood(q, float3(0.045, 0.012, 0.002), float3(0.31, 0.100, 0.014),
                         board + 11 * floor(q.x / 58));
         s.colour *= (smoothstep(0.5, 0.488, edge) * 0.9 + 0.1) *
                     (smoothstep(0.5, 0.4985, end) * 0.9 + 0.1);
         s.roughness = 0.26 + 0.22 * fractal(p * float3(0.5, 2.0, 1));
         s.shine = 0.04;
         s.normal = normalize(n + 0.016 * float3(gaussian(), gaussian(), 0));
-        // What the blue wall, just above the picture, leaves on the boards.
-        s.glow = float3(0.04, 0.24, 1.0) * (0.02 + 1.6 * dot(s.colour, 0.33)) *
-                 exp(-0.17 * max(33 - p.y, 0));
     } else if (id == RED_PAINT || id == SILVER_PAINT || id == TEAL_PAINT || id == BLUE_PAINT) {
         float ink = n.z > 0.5 ? inkAt(p) : 0;
         // Powder paint is grainy; the hammered one has small hollows.
