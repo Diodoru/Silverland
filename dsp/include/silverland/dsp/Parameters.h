@@ -152,7 +152,7 @@ inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
         {"chorus_on", "Chorus", "", 0.0f, 1.0f, 0.0f, toggle},
         {"chorus_rate", "Chorus Rate", "", 0.0f, 10.0f, 3.0f},
         {"chorus_depth", "Chorus Depth", "", 0.0f, 10.0f, 5.0f},
-        {"gate", "Gate", "dB", -80.0f, -30.0f, -80.0f},
+        {"gate", "Gate", "", -80.0f, -30.0f, -80.0f}, // in decibels, and off at the bottom
     }};
 }();
 

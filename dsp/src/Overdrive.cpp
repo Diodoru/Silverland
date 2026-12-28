@@ -139,13 +139,15 @@ double Overdrive::accent(double volts) noexcept SILVERLAND_NONBLOCKING {
 
     // What goes through the knob on the other side must come from the output, through the accent.
     const double amperes = (input - wiper) * toMinus;
-    double across = m_ledVolts;
+    // The LED only takes from what the knob would hold, and never reaches 2 V: the answer is under
+    // both. From above, every step comes closer.
+    const double highest = std::min(amperes * m_now.accentOhms, 2.0);
+    double across = std::min(m_ledVolts, highest);
     for (int i = 0; i < 20; ++i) {
-        const double light = ledSaturation * std::exp(std::min(across, 2.6) / ledVolts);
+        const double light = ledSaturation * std::exp(across / ledVolts);
         const double error = amperes - across / m_now.accentOhms - light;
-        const double step =
-            std::clamp(error / (1 / m_now.accentOhms + light / ledVolts), -0.5, 0.5);
-        across += step;
+        const double step = error / (1 / m_now.accentOhms + light / ledVolts);
+        across = std::min(across + step, highest);
         if (std::abs(step) < 1.0e-3)
             break;
     }

@@ -41,6 +41,19 @@ TEST_CASE("a gain glides to its target without a step") {
     CHECK_THAT(samples.back(), WithinAbs(0.25, 1.0e-3));
 }
 
+TEST_CASE("a gain lands on its target, to the bit") {
+    // The last steps are too small for a float: it used to stop a hair before.
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        SmoothedGain gain;
+        gain.setTarget(0.4f);
+        gain.prepare(rate);
+        gain.setTarget(1.0f);
+        std::vector<float> samples(static_cast<std::size_t>(rate / 2), 1.0f);
+        gain.process(samples);
+        CHECK(samples.back() == 1.0f);
+    }
+}
+
 TEST_CASE("a gliding gain does not depend on the block size") {
     const auto reference = glide(4800);
     for (const std::size_t blockSize : {1u, 17u, 64u, 441u})

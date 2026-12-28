@@ -48,6 +48,22 @@ TEST_CASE("the guard silences a fault, then recovers within 100 ms") {
     CHECK_FALSE(guard.process(samples));
 }
 
+TEST_CASE("the sound comes back gently after a fault") {
+    FaultGuard guard;
+    guard.prepare(sampleRate);
+    std::vector<float> samples(4800, 0.5f);
+    samples[100] = notANumber;
+    CHECK(guard.process(samples));
+    // Silence for 20 ms, then 30 ms to come back: whatever broke must not hurt the ears.
+    CHECK(std::ranges::all_of(samples.begin() + 100, samples.begin() + 100 + 950,
+                              [](float s) { return s == 0.0f; }));
+    float largest = 0.0f;
+    for (std::size_t i = 1050; i < samples.size(); ++i)
+        largest = std::max(largest, samples[i] - samples[i - 1]);
+    CHECK(largest < 0.5f / 1000);
+    CHECK(samples[100 + 960 + 720] < 0.3f);
+}
+
 TEST_CASE("the ceiling holds for any input, and says when it acts") {
     std::vector<float> loud{0.25f, 1.5f, -20.0f, infinity, -infinity, notANumber};
     CHECK(applyCeiling(loud));

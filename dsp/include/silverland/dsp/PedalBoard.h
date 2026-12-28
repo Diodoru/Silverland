@@ -13,10 +13,10 @@
 namespace silverland {
 
 struct PedalControls {
-    CompressorControls compressor;
-    OverdriveControls overdrive;
-    FuzzControls fuzz;
-    ChorusControls chorus;
+    CompressorControls compressor{};
+    OverdriveControls overdrive{};
+    FuzzControls fuzz{};
+    ChorusControls chorus{};
 };
 
 /// The four pedals between the guitar and the amplifier, in the order of the signal: compressor,

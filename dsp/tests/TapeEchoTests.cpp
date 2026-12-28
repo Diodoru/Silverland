@@ -141,6 +141,20 @@ TEST_CASE("each repeat is weaker, and even the strongest feedback stays bounded"
     CHECK(std::ranges::all_of(loud.left, [](float x) { return std::abs(x) < 4.0f; }));
 }
 
+TEST_CASE("the echo dies at nine and holds at ten") {
+    const auto after = [](float feedback) {
+        const auto echo =
+            makeEcho({.on = true, .milliseconds = 100.0f, .feedback = feedback, .mix = 10.0f});
+        Sound sound(480000);
+        burst(sound);
+        echo->process(sound.left, sound.right);
+        return loudest(std::span(sound.left).last(9600)) /
+               loudest(std::span(sound.left).subspan(4800, 4800));
+    };
+    CHECK(after(9.0f) < 0.1f);
+    CHECK(after(10.0f) > 0.5f);
+}
+
 TEST_CASE("the time can be turned while playing without a click") {
     const auto echo =
         makeEcho({.on = true, .milliseconds = 300.0f, .modulation = 0.0f, .mix = 10.0f});

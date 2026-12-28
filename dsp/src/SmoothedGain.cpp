@@ -24,8 +24,9 @@ void SmoothedGain::setTarget(float gain) noexcept SILVERLAND_NONBLOCKING {
 
 float SmoothedGain::next() noexcept SILVERLAND_NONBLOCKING {
     const float distance = m_target - m_current;
-    m_current =
-        std::abs(distance) < settledDistance ? m_target : m_current + m_coefficient * distance;
+    const float next = m_current + m_coefficient * distance;
+    // Close to the target the step is too small for a float, and the gain would never get there.
+    m_current = std::abs(distance) < settledDistance || next == m_current ? m_target : next;
     return m_current;
 }
 

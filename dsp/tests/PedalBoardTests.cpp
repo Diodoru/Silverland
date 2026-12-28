@@ -177,6 +177,16 @@ TEST_CASE("the compressor lets a note ring, and breathes again after a loud one"
           1.8f * loudest(std::span(played).subspan(16800, 2400)));
 }
 
+TEST_CASE("the compressor lets the pick through, then holds the note") {
+    const auto played = through(compressor(5.0f, 5.0f), sine(220.0, 0.4, 0.5));
+    const auto at = [&](double seconds) {
+        return loudest(std::span(played).subspan(static_cast<std::size_t>(seconds * rate), 480));
+    };
+    CAPTURE(at(0.0), at(0.01), at(0.02), at(0.04), at(0.4));
+    CHECK(at(0.0) > 3 * at(0.4));     // it snaps
+    CHECK(at(0.04) < 1.5f * at(0.4)); // and has settled 40 ms later
+}
+
 TEST_CASE("each knob of the overdrive does what its name says") {
     CHECK(distortion(overdrive({.drive = 1.0f}), 0.05) < 0.01);
     CHECK(distortion(overdrive({.drive = 8.0f}), 0.05) > 0.15);
@@ -352,7 +362,9 @@ TEST_CASE("a footswitch or a knob does not click, wherever the wave is") {
         Move{{}, chorus(3.0f, 5.0f)}, Move{{}, everything()},
         Move{overdrive({.drive = 2.0f, .accent = 0.0f}),
              overdrive({.drive = 2.0f, .accent = 10.0f, .rock = false})},
-        Move{fuzz(6.0f, 2.0f), fuzz(6.0f, 9.0f)}, Move{everything(), turned});
+        Move{overdrive({.level = 1.0f}), overdrive({.level = 8.0f})},
+        Move{fuzz(6.0f, 2.0f), fuzz(6.0f, 9.0f)}, Move{fuzz(2.0f, 6.0f), fuzz(9.0f, 6.0f)},
+        Move{everything(), turned});
     const auto largestStep = [](std::span<const float> samples) {
         float largest = 0.0f;
         for (std::size_t i = 1; i < samples.size(); ++i)
@@ -363,7 +375,7 @@ TEST_CASE("a footswitch or a knob does not click, wherever the wave is") {
         for (const std::size_t phase : {0u, 109u, 218u}) { // a period lasts 436 samples
             CAPTURE(isBack, phase);
             const auto board = makeBoard(isBack ? move.to : move.from);
-            auto samples = sine(110.0, 0.05, 1.0);
+            auto samples = sine(110.0, 0.05, 0.8);
             const std::span all(samples);
             const std::size_t moment = 24000 + phase;
             board->process(all.first(moment));
