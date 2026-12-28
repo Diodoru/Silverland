@@ -750,6 +750,51 @@ TEST_CASE("the tuner names the string, silences the output, and gives it back") 
     CHECK(play(24000) > 0.01f);
 }
 
+TEST_CASE("the gate silences the hum, and neither the tuner nor the tail of the echo") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::gain, 9.0f);
+    set(fixture.plugin, Parameter::dirty, 1.0f);
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    std::vector<float> hum(48000);
+    for (std::size_t i = 0; i < hum.size(); ++i)
+        hum[i] = 0.001f * static_cast<float>(std::sin(2 * juce::MathConstants<double>::pi * 50.0 *
+                                                      static_cast<double>(i) / sampleRate));
+    const auto last = [](const std::vector<float>& samples) {
+        return peak({samples.end() - 9600, samples.end()});
+    };
+    const float loud = last(render(fixture.plugin, hum));
+    CHECK_FALSE(fixture.plugin.takeLevels().gateIsClosed);
+    set(fixture.plugin, Parameter::gate, -48.0f);
+    const float quiet = last(render(fixture.plugin, hum));
+    CHECK(loud > 0.01f);
+    CHECK(quiet < 0.01f * loud);
+    CHECK(fixture.plugin.takeLevels().gateIsClosed);
+
+    // The tuner hears a string that is too weak for the gate.
+    std::vector<float> string(48000);
+    for (std::size_t i = 0; i < string.size(); ++i)
+        string[i] =
+            0.0015f * static_cast<float>(std::sin(2 * juce::MathConstants<double>::pi * 110.0 *
+                                                  static_cast<double>(i) / sampleRate));
+    fixture.plugin.setTuner(true, false);
+    render(fixture.plugin, string);
+    std::vector<float> heard;
+    CHECK(fixture.plugin.copyGuitar(heard, 0.1) == sampleRate);
+    CHECK(peak(heard) > 0.0014f);
+    fixture.plugin.setTuner(false, false);
+
+    // The gate closes on the silence after a note; its repeats are still there.
+    set(fixture.plugin, Parameter::echoOn, 1.0f);
+    set(fixture.plugin, Parameter::echoTime, 400.0f);
+    set(fixture.plugin, Parameter::echoMix, 8.0f);
+    auto note = pluck(4800);
+    note.resize(28800);
+    const auto repeats = render(fixture.plugin, note);
+    CHECK(fixture.plugin.takeLevels().gateIsClosed);
+    CHECK(peak({repeats.begin() + 19200, repeats.end()}) > 0.01f);
+}
+
 TEST_CASE("the tuning fork is kept in the project, within reason") {
     Fixture fixture;
     fixture.plugin.tuningFork = 432.0f;

@@ -16,7 +16,7 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 | P3 | Reverb à ressorts | acceptée, simplifiée en P4 |
 | P4 | Ampli d'après le manuel, écho, une seule reverb en rack, presets, interface en images | acceptée le 28/12/2026 |
 | P5 | Compresseur, overdrive, fuzz, chorus, accordeur, 36 sons | acceptée au premier essai le 28/12/2026 |
-| P6 | Porte de bruit, si le besoin se confirme | à décider |
+| P6 | Gate (porte de bruit), audit complet | à essayer |
 
 Le but, le son visé et la chaîne complète : [docs/brief.md](docs/brief.md).
 
@@ -33,7 +33,7 @@ powershell -ExecutionPolicy RemoteSigned -File tools\install.ps1   # installer l
 ## Documentation
 
 - [docs/brief.md](docs/brief.md) : ce qu'on construit, et dans quel ordre.
-- [docs/reaper](docs/reaper) : fiches d'essai, à faire guitare en main. La dernière : [p5.md](docs/reaper/p5.md).
+- [docs/reaper](docs/reaper) : fiches d'essai, à faire guitare en main. La dernière : [p6.md](docs/reaper/p6.md).
 - [CLAUDE.md](CLAUDE.md) : règles de développement et invariants temps réel.
 - [docs/adr](docs/adr) : décisions structurantes et alternatives écartées.
 - [docs/listening](docs/listening/README.md) : prises DI, témoins et journal d'écoute.

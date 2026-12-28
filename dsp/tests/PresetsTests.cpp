@@ -187,7 +187,7 @@ double distance(const Portrait& a, const Portrait& b) {
 
 } // namespace
 
-TEST_CASE("the factory presets stay within the panel, and never touch the input") {
+TEST_CASE("the factory presets stay within the panel, and never touch the input nor the gate") {
     std::set<std::string> names;
     for (const auto& preset : factoryPresets()) {
         CAPTURE(preset.name);
@@ -198,7 +198,7 @@ TEST_CASE("the factory presets stay within the panel, and never touch the input"
         for (const auto& [parameter, value] : preset.settings) {
             CAPTURE(spec(parameter).id);
             CHECK(seen.insert(parameter).second);
-            CHECK(parameter != Parameter::inputTrim);
+            CHECK(belongsToPresets(parameter));
             CHECK(spec(parameter).sanitise(value) == value);
             if (spec(parameter).kind != ParameterSpec::Kind::knob)
                 CHECK(value == static_cast<float>(static_cast<int>(value)));

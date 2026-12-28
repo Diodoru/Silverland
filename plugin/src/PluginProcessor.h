@@ -4,6 +4,7 @@
 #include "PresetLibrary.h"
 #include "silverland/dsp/Amplifier.h"
 #include "silverland/dsp/FaultGuard.h"
+#include "silverland/dsp/NoiseGate.h"
 #include "silverland/dsp/Panel.h"
 #include "silverland/dsp/SmoothedGain.h"
 #include "silverland/dsp/SoundCard.h"
@@ -71,6 +72,7 @@ public:
         float echo;
         bool interfaceClipped; // the converter itself, before the input knob
         bool outputClipped;
+        bool gateIsClosed; // at this moment
     };
     Levels takeLevels() noexcept;
 
@@ -103,6 +105,7 @@ private:
 
     silverland::SmoothedGain m_inputTrim;
     silverland::FaultGuard m_inputGuard;
+    silverland::NoiseGate m_gate;
     silverland::PedalBoard m_pedals;
     silverland::Amplifier m_amplifier;
     silverland::FaultGuard m_guard;
@@ -140,6 +143,7 @@ private:
     std::atomic<float> m_echoPeak{0.0f};
     std::atomic<bool> m_interfaceClipped{false};
     std::atomic<bool> m_outputClipped{false};
+    std::atomic<bool> m_gateIsClosed{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)
 };

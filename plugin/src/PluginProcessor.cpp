@@ -214,6 +214,7 @@ Panel PluginProcessor::panel() const noexcept {
 void PluginProcessor::updateControls() noexcept {
     const Panel now = panel();
     m_inputTrim.setTarget(silverland::decibelsToGain(now[Parameter::inputTrim]));
+    m_gate.setThreshold(now.gateThreshold());
     m_pedals.setControls(now.pedals());
     m_amplifier.setControls(now.amplifier());
     m_echo.setControls(now.echo(tempo()));
@@ -228,6 +229,7 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     updateControls();
     m_inputTrim.prepare(sampleRate);
     m_inputGuard.prepare(sampleRate);
+    m_gate.prepare(sampleRate);
     m_pedals.prepare(sampleRate);
     m_amplifier.prepare(sampleRate);
     m_guard.prepare(sampleRate);
@@ -258,6 +260,7 @@ void PluginProcessor::reset() {
     updateControls();
     m_inputTrim.reset();
     m_inputGuard.reset();
+    m_gate.reset();
     m_pedals.reset();
     m_amplifier.reset();
     m_guard.reset();
@@ -339,6 +342,9 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
     [[maybe_unused]] const bool brokenInput = m_inputGuard.process(left);
     keepHighest(m_inputPeak, peakOf(left));
     remember(left);
+    // Before the pedals, which would raise the hum, and before the echo, whose tail goes on.
+    m_gate.process(left);
+    m_gateIsClosed.store(m_gate.isClosed(), std::memory_order_relaxed);
     m_pedals.process(left);
     m_amplifier.process(left);
     if (m_guard.process(left)) {
@@ -412,8 +418,9 @@ double PluginProcessor::copyGuitar(std::vector<float>& destination, double secon
 }
 
 PluginProcessor::Levels PluginProcessor::takeLevels() noexcept {
-    return {m_inputPeak.exchange(0.0f), m_outputPeak.exchange(0.0f), m_echoPeak.exchange(0.0f),
-            m_interfaceClipped.exchange(false), m_outputClipped.exchange(false)};
+    return {m_inputPeak.exchange(0.0f),      m_outputPeak.exchange(0.0f),
+            m_echoPeak.exchange(0.0f),       m_interfaceClipped.exchange(false),
+            m_outputClipped.exchange(false), m_gateIsClosed};
 }
 
 double PluginProcessor::getTailLengthSeconds() const {

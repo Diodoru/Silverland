@@ -48,6 +48,8 @@ struct Panel {
     /// 10. They become the reverb of the rack, unless another one is already on.
     void moveSpringsToTheRack(float formerSend, float formerReturn) noexcept;
 
+    /// The level under which the gate closes, 1 being full scale. 0 when it is off: at the bottom.
+    [[nodiscard]] float gateThreshold() const noexcept SILVERLAND_NONBLOCKING;
     [[nodiscard]] PedalControls pedals() const noexcept SILVERLAND_NONBLOCKING;
     [[nodiscard]] AmplifierControls amplifier() const noexcept SILVERLAND_NONBLOCKING;
     /// Without a tempo, a synchronised echo keeps the time of its knob.

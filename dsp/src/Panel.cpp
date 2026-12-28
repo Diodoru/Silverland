@@ -48,6 +48,11 @@ void Panel::moveSpringsToTheRack(float formerSend, float formerReturn) noexcept 
     panel[Parameter::spaceMix] = std::min(5.0f, 12.3f * taper * std::exp2(send / 5 - 1));
 }
 
+float Panel::gateThreshold() const noexcept SILVERLAND_NONBLOCKING {
+    const float decibels = (*this)[Parameter::gate];
+    return decibels > spec(Parameter::gate).minimum ? decibelsToGain(decibels) : 0.0f;
+}
+
 PedalControls Panel::pedals() const noexcept SILVERLAND_NONBLOCKING {
     const Panel& panel = *this;
     return {.compressor = {.on = isOn(Parameter::compressorOn),

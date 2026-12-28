@@ -88,6 +88,8 @@ enum class Parameter : std::size_t {
     chorusOn,
     chorusRate,
     chorusDepth,
+    // The gate, at the entrance.
+    gate,
     count
 };
 
@@ -150,11 +152,17 @@ inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
         {"chorus_on", "Chorus", "", 0.0f, 1.0f, 0.0f, toggle},
         {"chorus_rate", "Chorus Rate", "", 0.0f, 10.0f, 3.0f},
         {"chorus_depth", "Chorus Depth", "", 0.0f, 10.0f, 5.0f},
+        {"gate", "Gate", "dB", -80.0f, -30.0f, -80.0f},
     }};
 }();
 
 [[nodiscard]] constexpr const ParameterSpec& spec(Parameter parameter) noexcept {
     return parameterSpecs[static_cast<std::size_t>(parameter)];
+}
+
+/// They follow the guitar and the audio interface, not the sound: no preset touches them.
+[[nodiscard]] constexpr bool belongsToPresets(Parameter parameter) noexcept {
+    return parameter != Parameter::inputTrim && parameter != Parameter::gate;
 }
 
 [[nodiscard]] inline float decibelsToGain(float decibels) noexcept SILVERLAND_NONBLOCKING {

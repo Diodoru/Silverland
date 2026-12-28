@@ -21,9 +21,8 @@ juce::String legal(const juce::String& name) {
     return juce::File::createLegalFileName(name.trim()).trim();
 }
 
-/// The input belongs to the guitar and to the audio interface: no preset touches it.
 bool belongsToPresets(std::size_t index) {
-    return index != static_cast<std::size_t>(Parameter::inputTrim);
+    return silverland::belongsToPresets(static_cast<Parameter>(index));
 }
 
 std::optional<Panel> readPanel(const juce::File& file) {

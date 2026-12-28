@@ -41,11 +41,13 @@ private:
     PluginProcessor& m_processor;
     std::array<std::unique_ptr<PageButton>, pageCount> m_pages;
     Knob m_input;
+    Knob m_gate;
     Knob m_output;
     LevelMeter m_inputMeter;
     LevelMeter m_outputMeter;
     juce::TextButton m_guideButton;
     juce::TextButton m_tunerButton;
+    bool m_gateIsClosed = false;
 
     std::unique_ptr<IconButton> m_previous;
     std::unique_ptr<IconButton> m_next;

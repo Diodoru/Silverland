@@ -8,6 +8,7 @@ set(sources
     src/FaultGuard.cpp
     src/Fuzz.cpp
     src/ImpulseResponse.cpp
+    src/NoiseGate.cpp
     src/Overdrive.cpp
     src/Oversampler.cpp
     src/Panel.cpp
@@ -33,6 +34,7 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/FaultGuard.h
     include/silverland/dsp/Fuzz.h
     include/silverland/dsp/ImpulseResponse.h
+    include/silverland/dsp/NoiseGate.h
     include/silverland/dsp/Overdrive.h
     include/silverland/dsp/Oversampler.h
     include/silverland/dsp/Panel.h
@@ -59,6 +61,7 @@ set(test_sources
     tests/CabinetTests.cpp
     tests/FaultGuardTests.cpp
     tests/ImpulseResponseTests.cpp
+    tests/NoiseGateTests.cpp
     tests/OversamplerTests.cpp
     tests/PanelTests.cpp
     tests/PresetsTests.cpp

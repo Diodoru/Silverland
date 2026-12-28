@@ -3,6 +3,7 @@
 #include "SceneLayout.h"
 
 #include <map>
+#include <utility>
 
 using silverland::Parameter;
 
@@ -115,6 +116,10 @@ Header::Header(PluginProcessor& processor)
       m_input(processor.parameters(), Parameter::inputTrim,
               "Niveau de la guitare. « Régler ma carte son » le met à sa place. Baisse-le si ça "
               "sature trop."),
+      m_gate(
+          processor.parameters(), Parameter::gate,
+          "Fait taire le bruit quand tu ne joues pas : la lampe s'allume. Trop haut, il mange la "
+          "fin des notes. À fond à gauche : éteint."),
       m_output(processor.parameters(), Parameter::output,
                "Volume de ce son. Chacun a le sien : pour ton volume d'écoute, tourne celui du "
                "casque.") {
@@ -134,8 +139,9 @@ Header::Header(PluginProcessor& processor)
     }
 
     m_input.setBounds(62, 58, 62, 62);
+    m_gate.setBounds(scene::width - 208, 58, 62, 62);
     m_output.setBounds(scene::width - 124, 58, 62, 62);
-    for (Knob* knob : {&m_input, &m_output}) {
+    for (Knob* knob : {&m_input, &m_gate, &m_output}) {
         knob->onValueChange = [this] { repaint(); }; // the number is written here, below the knob
         addAndMakeVisible(*knob);
     }
@@ -157,7 +163,7 @@ Header::Header(PluginProcessor& processor)
 
     m_tunerButton.setButtonText("Tuner");
     m_tunerButton.setTooltip(juce::String::fromUTF8("Ouvre l'accordeur."));
-    m_tunerButton.setBounds(scene::width - 300, 76, 150, 26);
+    m_tunerButton.setBounds(scene::width - 344, 76, 112, 26);
     m_tunerButton.onClick = [this] {
         if (onTuner)
             onTuner();
@@ -266,6 +272,8 @@ void Header::showPage(int page) {
 void Header::refresh(const PluginProcessor::Levels& levels) {
     m_inputMeter.show(levels.input, levels.interfaceClipped);
     m_outputMeter.show(levels.output, levels.outputClipped);
+    if (std::exchange(m_gateIsClosed, levels.gateIsClosed) != levels.gateIsClosed)
+        repaint();
     auto& presets = m_processor.presets();
     m_name.setButtonText((presets.isModified() ? "* " : "") + presets.currentName());
     const bool isMine = presets.canChangeCurrent();
@@ -287,6 +295,7 @@ void Header::paint(juce::Graphics& graphics) {
                           juce::Justification::centred);
     };
     write("INPUT", m_input, 41);
+    write("GATE", m_gate, 41);
     write("OUTPUT", m_output, 41);
     graphics.setFont(Theme::text(14, true));
     const auto decibels = [](const Knob& knob) {
@@ -295,6 +304,19 @@ void Header::paint(juce::Graphics& graphics) {
     };
     write(decibels(m_input), m_input, 122);
     write(decibels(m_output), m_output, 122);
+    const bool gateIsOn = m_gate.getValue() > m_gate.getMinimum();
+    write(gateIsOn ? decibels(m_gate) : juce::String::fromUTF8("éteint"), m_gate, 122);
+
+    // Its lamp: lit while it silences the guitar.
+    const auto lamp = juce::Rectangle<float>(7, 7).withCentre(
+        {static_cast<float>(m_gate.getBounds().getCentreX()) + 28, 49});
+    const bool isLit = gateIsOn && m_gateIsClosed;
+    if (isLit) {
+        graphics.setColour(Theme::ice.withAlpha(0.25f));
+        graphics.fillEllipse(lamp.expanded(2.5f));
+    }
+    graphics.setColour(isLit ? Theme::ice : Theme::white.withAlpha(0.22f));
+    graphics.fillEllipse(lamp);
 
     graphics.setColour(Theme::white.withAlpha(0.65f));
     juce::Path chevron;

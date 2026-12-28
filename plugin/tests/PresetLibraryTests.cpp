@@ -16,10 +16,11 @@ TEST_CASE("the plugin opens on its first sound, unmodified") {
     CHECK_FALSE(presets.canChangeCurrent());
 }
 
-TEST_CASE("every factory preset loads exactly, and leaves the input alone") {
+TEST_CASE("every factory preset loads exactly, and leaves the input and the gate alone") {
     Fixture fixture;
     auto& presets = fixture.plugin.presets();
     set(fixture.plugin, Parameter::inputTrim, -4.0f);
+    set(fixture.plugin, Parameter::gate, -55.0f);
     std::set<juce::String> names;
     for (int i = 0; i < static_cast<int>(presets.presets().size()); ++i) {
         presets.load(i);
@@ -29,8 +30,11 @@ TEST_CASE("every factory preset loads exactly, and leaves the input alone") {
         CHECK(presets.currentName() == preset.name);
         CHECK_FALSE(presets.isModified());
         CHECK(std::abs(get(fixture.plugin, Parameter::inputTrim) + 4.0f) < 0.001f);
-        for (std::size_t p = 1; p < silverland::parameterCount; ++p) {
+        CHECK(std::abs(get(fixture.plugin, Parameter::gate) + 55.0f) < 0.001f);
+        for (std::size_t p = 0; p < silverland::parameterCount; ++p) {
             const auto parameter = static_cast<Parameter>(p);
+            if (!belongsToPresets(parameter))
+                continue;
             CAPTURE(spec(parameter).id);
             CHECK(std::abs(get(fixture.plugin, parameter) - preset.panel[parameter]) <
                   0.001f * (spec(parameter).maximum - spec(parameter).minimum));
@@ -47,6 +51,7 @@ TEST_CASE("moving a control marks the sound as modified, putting it back unmarks
     set(fixture.plugin, Parameter::gain, gain);
     CHECK_FALSE(presets.isModified());
     set(fixture.plugin, Parameter::inputTrim, 5.0f);
+    set(fixture.plugin, Parameter::gate, -50.0f);
     CHECK_FALSE(presets.isModified());
 }
 
