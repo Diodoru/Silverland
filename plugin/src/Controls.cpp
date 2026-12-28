@@ -115,6 +115,8 @@ SceneSwitch::SceneSwitch(State& state, Parameter parameter, const char* help,
       m_press(press.isEmpty() ? area : press), m_glow(glow),
       m_attachment(state, spec(parameter).id, *this) {
     setClickingTogglesState(true);
+    // Otherwise the next press of Return, meant for the host, would flip it back.
+    setMouseClickGrabsKeyboardFocus(false);
     setTooltip(juce::String(spec(parameter).name).toUpperCase() + "  -  " +
                juce::String::fromUTF8(help));
     if (glow > 0)

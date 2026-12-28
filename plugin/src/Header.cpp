@@ -152,8 +152,7 @@ Header::Header(PluginProcessor& processor)
     addAndMakeVisible(m_outputMeter);
 
     m_guideButton.setButtonText(juce::String::fromUTF8("Régler ma carte son"));
-    m_guideButton.setTooltip(
-        juce::String::fromUTF8("Le bon niveau d'entrée, étape par étape. À faire une fois."));
+    m_guideButton.setTooltip(juce::String::fromUTF8("Le bon niveau d'entrée, étape par étape."));
     m_guideButton.setBounds(150, 76, 150, 26);
     m_guideButton.onClick = [this] {
         if (onGuide)
@@ -195,6 +194,9 @@ Header::Header(PluginProcessor& processor)
     addAction(m_save, "Enregistrer", "Remplace ce son par ce que tu entends.", 560, 88);
     addAction(m_saveAs, "Enregistrer sous", "Garde ce que tu entends sous un nouveau nom.", 652,
               100);
+    // As for the switches of the pictures: Return belongs to the host.
+    for (auto* child : getChildren())
+        child->setMouseClickGrabsKeyboardFocus(false);
     m_remove.onClick = [this] {
         if (onRemove)
             onRemove();

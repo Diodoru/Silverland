@@ -50,8 +50,17 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
     void visibilityChanged() override;
 
+    struct Verdict {
+        const char* text;
+        juce::Colour colour;
+    };
+    /// What the last seconds say, and what to do about it.
+    [[nodiscard]] Verdict verdict() const;
+
 private:
     void show(silverland::SoundCard card);
+    /// The Input belongs to the track: the card may have been chosen on another one.
+    [[nodiscard]] bool isInputRight() const;
 
     PluginProcessor& m_processor;
     silverland::SoundCard m_card = silverland::SoundCard::focusrite;

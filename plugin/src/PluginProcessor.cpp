@@ -61,6 +61,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
             break;
         }
         case ParameterSpec::Kind::knob: {
+            const bool isGate = &spec == &silverland::spec(Parameter::gate);
             juce::NormalisableRange<float> range(spec.minimum, spec.maximum);
             if (spec.centre > 0.0f)
                 range.setSkewForCentre(spec.centre);
@@ -69,9 +70,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
                 id, spec.name, range, spec.defaultValue,
                 juce::AudioParameterFloatAttributes()
                     .withLabel(spec.unit)
-                    .withStringFromValueFunction([decimals](float value, int) {
+                    // The cabinet is computed on the message thread, now and then: an automation
+                    // would not land at the same place in a render.
+                    .withAutomatable(&spec != &silverland::spec(Parameter::microphonePosition))
+                    .withStringFromValueFunction([decimals, isGate, &spec](float value, int) {
+                        if (isGate)
+                            return value > spec.minimum ? juce::String(value, 1) + " dB"
+                                                        : juce::String::fromUTF8("éteint");
                         return decimals == 0 ? juce::String(juce::roundToInt(value))
                                              : juce::String(value, decimals);
+                    })
+                    .withValueFromStringFunction([isGate, &spec](const juce::String& text) {
+                        return isGate && !text.containsAnyOf("0123456789") ? spec.minimum
+                                                                           : text.getFloatValue();
                     })));
             break;
         }
@@ -156,15 +167,18 @@ void keepHighest(std::atomic<float>& peak, float value) noexcept {
 
 PluginProcessor::PluginProcessor(const juce::File& presetFolder)
     : AudioProcessor(BusesProperties()
-                         .withInput("Guitar", juce::AudioChannelSet::mono())
+                         .withInput("Guitar", isStandalone() ? juce::AudioChannelSet::stereo()
+                                                             : juce::AudioChannelSet::mono())
                          .withOutput("Output", juce::AudioChannelSet::stereo())),
       m_parameters(*this, nullptr, stateType, makeLayout()), m_presets(m_parameters, presetFolder) {
     for (std::size_t i = 0; i < m_values.size(); ++i)
         m_values[i] = m_parameters.getRawParameterValue(silverland::parameterSpecs[i].id);
     m_presets.load(0);
     // A new instance starts right for this computer. A project then brings its own Input.
-    if (const auto card = soundCard(); card != SoundCard::focusrite)
+    if (const auto card = soundCard(); card != SoundCard::focusrite) {
         turnInputFor(card);
+        m_takesSecondInput = isStandalone();
+    }
     startTimerHz(microphoneChecksPerSecond);
 }
 
@@ -185,6 +199,7 @@ void PluginProcessor::chooseSoundCard(SoundCard card) {
     // If it cannot be written, the Input is right all the same, but nothing remembers the choice.
     if (const auto file = soundCardFile(); file.getParentDirectory().createDirectory().wasOk())
         file.replaceWithText(card == SoundCard::steinbergUr12 ? steinbergUr12Name : focusriteName);
+    m_takesSecondInput = isStandalone() && card == SoundCard::steinbergUr12;
     turnInputFor(card);
 }
 
@@ -307,6 +322,10 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (!m_soundIsChanging)
         updateControls();
 
+    if (m_takesSecondInput.load(std::memory_order_relaxed) && getMainBusNumInputChannels() > 1 &&
+        buffer.getNumChannels() > 1)
+        buffer.copyFrom(0, 0, buffer, 1, 0, length);
+
     // A host should never exceed the block size it announced. If one does, cut the block instead
     // of writing past the end of the buffers.
     const bool isStereo = getMainBusNumOutputChannels() > 1 && buffer.getNumChannels() > 1;
@@ -326,6 +345,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
 
 void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     m_wasBypassed = true;
+    m_gateIsClosed.store(false, std::memory_order_relaxed);
     // The default version would leave the right side silent, since the guitar comes in mono. A
     // stereo input goes through as it is.
     if (const int inputs = getMainBusNumInputChannels(); inputs > 0)
@@ -446,13 +466,25 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
 
     auto state = juce::ValueTree::fromXml(*xml);
     convert(state);
+    // An undo in the host can bring another sound back while a note rings: like a choice in the
+    // menu, it must not come out at the level of the former one. Any other undo is not heard.
+    const auto name = state[presetProperty].toString();
+    const auto output = state.getChildWithProperty("id", silverland::spec(Parameter::output).id);
+    const bool isOtherSound =
+        name != m_presets.currentName() ||
+        std::abs(static_cast<float>(output["value"]) - panel()[Parameter::output]) > 0.1f;
+    if (isOtherSound)
+        m_presets.announceSoundChange();
     m_parameters.replaceState(state);
-    m_presets.recall(state[presetProperty].toString());
-    const auto fork = static_cast<float>(state.getProperty(tuningForkProperty, 440.0));
-    tuningFork = std::isfinite(fork) ? std::clamp(fork, lowestFork, highestFork) : 440.0f;
-    // An undo in the host must not lose the size of an open window.
-    if (getActiveEditor() == nullptr)
+    m_presets.recall(name);
+    if (isOtherSound)
+        m_presets.announceSoundChange();
+    // Nor must it touch an open window: its size, and the A of the tuner.
+    if (getActiveEditor() == nullptr) {
         editorWidth = static_cast<int>(state[editorWidthProperty]);
+        const auto fork = static_cast<float>(state.getProperty(tuningForkProperty, 440.0));
+        tuningFork = std::isfinite(fork) ? std::clamp(fork, lowestFork, highestFork) : 440.0f;
+    }
     m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
 }
 

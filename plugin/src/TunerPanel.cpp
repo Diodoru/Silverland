@@ -113,6 +113,9 @@ void TunerPanel::moveFork(int steps) {
     const float hertz = std::round(m_processor.tuningFork.load()) + static_cast<float>(steps);
     m_processor.tuningFork =
         std::clamp(hertz, PluginProcessor::lowestFork, PluginProcessor::highestFork);
+    // The host does not know that the project has changed.
+    m_processor.updateHostDisplay(
+        juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     repaint(m_box);
 }
 

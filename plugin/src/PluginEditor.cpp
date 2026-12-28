@@ -140,11 +140,13 @@ void PluginEditor::showPage(int page) {
 void PluginEditor::showGuide() {
     m_guide.setVisible(true);
     m_guide.toFront(true);
+    m_help->toFront(false); // over the veil, which would hide it
 }
 
 void PluginEditor::showTuner() {
     m_tuner.setVisible(true);
     m_tuner.toFront(true);
+    m_help->toFront(false);
 }
 
 void PluginEditor::timerCallback() {

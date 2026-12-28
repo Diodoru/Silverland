@@ -99,7 +99,7 @@ TEST_CASE("a sound of another window is seen, and never replaced without knowing
     REQUIRE(other->presets().saveAs("Solo").wasOk());
 
     CHECK(presets.exists("Solo"));
-    CHECK(presets.exists("solo")); // the same file for Windows
+    CHECK(presets.exists("solo") != juce::File::areFileNamesCaseSensitive());
     CHECK_FALSE(presets.exists("Sol"));
     const auto before = presets.presets().size();
     presets.refresh();
@@ -107,6 +107,8 @@ TEST_CASE("a sound of another window is seen, and never replaced without knowing
 }
 
 TEST_CASE("saving again in another case changes the same sound") {
+    if (juce::File::areFileNamesCaseSensitive())
+        SKIP("two files on this disk");
     Fixture fixture;
     auto& presets = fixture.plugin.presets();
     REQUIRE(presets.saveAs("Son").wasOk());
@@ -117,6 +119,38 @@ TEST_CASE("saving again in another case changes the same sound") {
     CHECK(presets.currentIndex() >= 0);
     CHECK(presets.canChangeCurrent());
     CHECK_FALSE(presets.isModified());
+}
+
+TEST_CASE("only a sound of the player can be removed") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    const auto count = presets.presets().size();
+    CHECK(presets.remove().failed());
+    CHECK(presets.presets().size() == count);
+
+    // Its file has already gone: nothing else is thrown away instead.
+    REQUIRE(presets.saveAs("Premier").wasOk());
+    REQUIRE(presets.saveAs("Second").wasOk());
+    const auto folder = fixture.presetFolder.folder();
+    REQUIRE(folder.getChildFile("Second.xml").deleteFile());
+    CHECK(presets.remove().wasOk());
+    CHECK(presets.currentName() == "Premier");
+    CHECK(folder.getChildFile("Premier.xml").existsAsFile());
+}
+
+// Hidden: each run leaves a small file in the recycle bin.
+//   silverland_plugin_tests "[trash]"
+TEST_CASE("a removed sound goes to the recycle bin, and its neighbour is loaded", "[.][trash]") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    REQUIRE(presets.saveAs("Premier").wasOk());
+    REQUIRE(presets.saveAs("Second").wasOk());
+    const auto count = presets.presets().size();
+    REQUIRE(presets.remove().wasOk());
+    CHECK(presets.presets().size() == count - 1);
+    CHECK(presets.currentName() == "Premier");
+    CHECK_FALSE(fixture.presetFolder.folder().getChildFile("Second.xml").exists());
+    CHECK(fixture.presetFolder.folder().getChildFile("Premier.xml").existsAsFile());
 }
 
 TEST_CASE("the names of the factory are taken") {

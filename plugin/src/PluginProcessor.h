@@ -62,6 +62,11 @@ public:
     /// Remembers it, and turns the Input to the right place.
     void chooseSoundCard(silverland::SoundCard card);
 
+    /// Without a host, nobody chooses the input: the plugin takes the one of the audio interface.
+    [[nodiscard]] static bool isStandalone() {
+        return juce::PluginHostType::getPluginLoadedAs() == wrapperType_Standalone;
+    }
+
     static constexpr float lowestFork = 425.0f;
     static constexpr float highestFork = 455.0f;
 
@@ -102,6 +107,8 @@ private:
     juce::AudioProcessorValueTreeState m_parameters;
     std::array<std::atomic<float>*, silverland::parameterCount> m_values{};
     PresetLibrary m_presets;
+    /// The guitar input of the UR12 is the second one.
+    std::atomic<bool> m_takesSecondInput{false};
 
     silverland::SmoothedGain m_inputTrim;
     silverland::FaultGuard m_inputGuard;

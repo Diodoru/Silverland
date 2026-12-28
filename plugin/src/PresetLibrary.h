@@ -39,6 +39,9 @@ public:
     void load(int index);
     /// True once after each load. For the audio thread, which then lets the former sound go.
     [[nodiscard]] bool takeSoundChange() noexcept { return m_soundHasChanged.exchange(false); }
+    /// To be called before the values of another sound start to move, and when they are all there:
+    /// the sound may play in between.
+    void announceSoundChange() noexcept { m_soundHasChanged = true; }
     /// The previous or the next one, going round at the ends.
     void step(int offset);
 

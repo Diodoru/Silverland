@@ -156,9 +156,7 @@ void PresetLibrary::load(int index) {
         preset = m_presets[static_cast<std::size_t>(index)];
         m_current = {preset.name, preset.file, preset.panel};
     }
-    // Said twice: before the values start to move, and when they are all there. The sound may play
-    // in between.
-    m_soundHasChanged = true;
+    announceSoundChange();
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         if (!belongsToPresets(i))
             continue;
@@ -170,7 +168,7 @@ void PresetLibrary::load(int index) {
         parameter->setValueNotifyingHost(value);
         parameter->endChangeGesture();
     }
-    m_soundHasChanged = true;
+    announceSoundChange();
 }
 
 void PresetLibrary::step(int offset) {

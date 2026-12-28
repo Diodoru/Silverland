@@ -154,9 +154,11 @@ InputGuide::InputGuide(PluginProcessor& processor)
 }
 
 void InputGuide::visibilityChanged() {
-    // Another window may have chosen since.
-    if (isVisible())
-        show(m_processor.soundCard());
+    if (!isVisible())
+        return;
+    show(m_processor.soundCard()); // another window may have chosen since
+    m_peak = -100.0f;
+    m_hasClipped = false;
 }
 
 void InputGuide::show(SoundCard card) {
@@ -192,6 +194,32 @@ void InputGuide::refresh(const PluginProcessor::Levels& levels) {
     repaint(m_box);
 }
 
+bool InputGuide::isInputRight() const {
+    return std::abs(static_cast<float>(m_input.getValue()) - silverland::inputTrimFor(m_card)) <
+           0.05f;
+}
+
+InputGuide::Verdict InputGuide::verdict() const {
+    const bool isSteinberg = m_card == SoundCard::steinbergUr12;
+    if (m_hasClipped)
+        return {"La carte son sature : son gain n'est pas au minimum.", Theme::red};
+    if (m_peak <= -60)
+        return {isSteinberg && !PluginProcessor::isStandalone()
+                    ? "Joue un accord fort. Rien ? Choisis l'entrée 2."
+                    : "Joue un accord fort...",
+                Theme::white};
+    // Before the level, which it changes.
+    if (!isInputRight())
+        return {"INPUT n'est pas à sa place : clique sur ta carte.", Theme::white};
+    if (m_peak > -14)
+        return {"Fort. Le gain de la carte est-il au minimum ?", Theme::white};
+    if (m_peak > -28)
+        return {"C'est bon, ne touche plus à rien.", Theme::ice};
+    return {isSteinberg ? "Un peu faible. Entrée HI-Z ? Alors c'est ta guitare."
+                        : "Un peu faible. INST allumé ? Alors c'est ta guitare.",
+            Theme::white};
+}
+
 void InputGuide::paint(juce::Graphics& graphics) {
     paintBox(graphics, m_box);
     auto inside = m_box.reduced(30, 24);
@@ -212,24 +240,27 @@ void InputGuide::paint(juce::Graphics& graphics) {
         const char* text;
     };
     const bool isSteinberg = m_card == SoundCard::steinbergUr12;
+    const bool isAlone = PluginProcessor::isStandalone();
     const float right = silverland::inputTrimFor(m_card);
-    // It belongs to the track: the card may have been chosen on another one.
-    const bool isRight = std::abs(static_cast<float>(m_input.getValue()) - right) < 0.05f;
     const juce::String inputTitle =
         juce::String::fromUTF8("INPUT doit être à ") + juce::String(right, 1) + " dB";
     const std::array<Step, 4> steps{{
-        isSteinberg ? Step{"Branche la guitare dans l'entrée 2, marquée HI-Z",
-                           "Choisis aussi l'entrée 2 dans REAPER. Éteins DIRECT MONITOR sur la "
-                           "carte."}
-                    : Step{"Allume INST sur l'entrée de la guitare",
-                           "Sur la carte ou dans Focusrite Control. Éteins Air, Safe, Pad et "
-                           "Direct Monitor, s'ils y sont."},
+        isSteinberg
+            ? Step{"Branche la guitare dans l'entrée 2, marquée HI-Z",
+                   isAlone ? "Éteins DIRECT MONITOR sur la carte."
+                           : "Choisis aussi l'entrée 2 dans REAPER. Éteins DIRECT MONITOR sur la "
+                             "carte."}
+            : Step{isAlone ? "Branche la guitare dans l'entrée 1 et allume INST"
+                           : "Allume INST sur l'entrée de la guitare",
+                   "Sur la carte ou dans Focusrite Control. Éteins Air, Safe, Pad et Direct "
+                   "Monitor, s'ils y sont."},
         {isSteinberg ? "Mets le gain de l'entrée 2 au minimum"
                      : "Mets le gain de cette entrée au minimum",
          "Baisse-le autant qu'il peut, vers la gauche. L'ampli est calé sur ce niveau."},
         {inputTitle.toRawUTF8(),
-         isRight ? "Il y est : l'ampli reçoit la vraie tension de ta guitare, comme avec un câble."
-                 : "Il n'y est pas. Un clic sur ta carte, en haut, l'y met."},
+         isInputRight()
+             ? "Il y est : l'ampli reçoit la vraie tension de ta guitare, comme avec un câble."
+             : "Il n'y est pas. Un clic sur ta carte, en haut, l'y met."},
         {"Monte le volume de la guitare et joue le plus fort possible",
          "Le niveau doit finir dans la zone bleue. Autour de -20, c'est normal."},
     }};
@@ -280,24 +311,10 @@ void InputGuide::paint(juce::Graphics& graphics) {
                               {place(static_cast<float>(mark)), bar.getBottom() + 11}),
                           juce::Justification::centred);
 
-    const char* verdict =
-        isSteinberg ? "Joue un accord fort. Rien ? Choisis l'entrée 2." : "Joue un accord fort...";
-    auto colour = Theme::white;
-    if (m_hasClipped) {
-        verdict = "La carte son sature : son gain n'est pas au minimum.";
-        colour = Theme::red;
-    } else if (m_peak > -14) {
-        verdict = "Fort. Le gain de la carte est-il au minimum ?";
-    } else if (m_peak > -28) {
-        verdict = "C'est bon, ne touche plus à rien.";
-        colour = Theme::ice;
-    } else if (m_peak > -60) {
-        verdict = isSteinberg ? "Un peu faible. Es-tu dans l'entrée HI-Z ? Sinon, monte INPUT."
-                              : "Un peu faible. INST est-il allumé ? Sinon, monte INPUT.";
-    }
+    const auto [words, colour] = verdict();
     graphics.setColour(colour);
     graphics.setFont(Theme::text(16.5f, true));
-    graphics.drawText(juce::String::fromUTF8(verdict),
+    graphics.drawText(juce::String::fromUTF8(words),
                       juce::Rectangle<int>(m_box.getX() + 30, m_box.getBottom() - 54, 470, 32),
                       juce::Justification::centredLeft);
 }

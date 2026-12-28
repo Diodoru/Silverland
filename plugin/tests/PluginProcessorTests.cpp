@@ -795,6 +795,117 @@ TEST_CASE("the gate silences the hum, and neither the tuner nor the tail of the 
     CHECK(peak({repeats.begin() + 19200, repeats.end()}) > 0.01f);
 }
 
+TEST_CASE("the gate comes before the pedals, and starts closed after a bypass") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
+    set(fixture.plugin, Parameter::fuzzOn, 1.0f);
+    set(fixture.plugin, Parameter::fuzzFuzz, 10.0f);
+    set(fixture.plugin, Parameter::fuzzVolume, 10.0f);
+    set(fixture.plugin, Parameter::gate, -48.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    std::vector<float> hum(48000);
+    for (std::size_t i = 0; i < hum.size(); ++i)
+        hum[i] = 0.001f * static_cast<float>(std::sin(2 * juce::MathConstants<double>::pi * 50.0 *
+                                                      static_cast<double>(i) / sampleRate));
+    // The fuzz would bring the hum far above the threshold.
+    const auto last = [](const std::vector<float>& samples) {
+        return peak({samples.end() - 9600, samples.end()});
+    };
+    const float quiet = last(render(fixture.plugin, hum));
+    set(fixture.plugin, Parameter::gate, -80.0f);
+    CHECK(quiet < 0.01f * last(render(fixture.plugin, hum)));
+
+    // A loud note, then a bypass: the gate does not remember it.
+    set(fixture.plugin, Parameter::gate, -48.0f);
+    render(fixture.plugin, pluck(9600, 0.5f));
+    CHECK_FALSE(fixture.plugin.takeLevels().gateIsClosed);
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    juce::MidiBuffer midi;
+    buffer.clear();
+    fixture.plugin.processBlockBypassed(buffer, midi);
+    render(fixture.plugin, {hum.begin(), hum.begin() + 480});
+    CHECK(fixture.plugin.takeLevels().gateIsClosed);
+    fixture.plugin.processBlockBypassed(buffer, midi);
+    CHECK_FALSE(fixture.plugin.takeLevels().gateIsClosed); // nothing is silenced any more
+}
+
+// Version 0.6 failed this: 21 dB too high for a moment, with these two sounds.
+TEST_CASE("an undo that brings another sound back does not burst out") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    const auto choose = [&](const char* name) {
+        const auto all = presets.presets();
+        const auto found =
+            std::ranges::find_if(all, [&](const auto& preset) { return preset.name == name; });
+        REQUIRE(found != all.end());
+        presets.load(static_cast<int>(found - all.begin()));
+    };
+    choose("Cathedral");
+    juce::MemoryBlock cathedral;
+    fixture.plugin.getStateInformation(cathedral);
+    choose("Arena Lead");
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    const float before = peak(render(fixture.plugin, pluck(24000)));
+    fixture.plugin.setStateInformation(cathedral.getData(), static_cast<int>(cathedral.getSize()));
+    CHECK(presets.currentName() == "Cathedral");
+    CHECK(peak(render(fixture.plugin, silence(24000))) < 1.1f * before);
+
+    // An undo of a single knob is not heard: no silence in the middle of a note.
+    set(fixture.plugin, Parameter::treble, 4.0f);
+    juce::MemoryBlock state;
+    fixture.plugin.getStateInformation(state);
+    set(fixture.plugin, Parameter::treble, 6.0f);
+    std::vector<float> note(48000);
+    for (std::size_t i = 0; i < note.size(); ++i)
+        note[i] = 0.05f * std::sin(static_cast<float>(i) * 0.03f);
+    render(fixture.plugin, note);
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    const auto after = render(fixture.plugin, note);
+    float lowest = 1.0f;
+    for (std::size_t start = 0; start + 480 <= after.size(); start += 480)
+        lowest = std::min(lowest, peak({after.begin() + static_cast<std::ptrdiff_t>(start),
+                                        after.begin() + static_cast<std::ptrdiff_t>(start + 480)}));
+    CHECK(lowest > 0.3f * peak(after));
+}
+
+TEST_CASE("alone, the application takes the guitar input of the audio interface") {
+    struct Alone {
+        Alone() { set(juce::AudioProcessor::wrapperType_Standalone); }
+        ~Alone() { set(juce::AudioProcessor::wrapperType_Undefined); }
+        static void set(juce::AudioProcessor::WrapperType type) {
+            juce::PluginHostType::jucePlugInClientCurrentWrapperType = type;
+        }
+    } const alone;
+    Fixture fixture;
+    REQUIRE(fixture.plugin.getMainBusNumInputChannels() == 2);
+    const auto heard = [&](int channel) {
+        fixture.plugin.prepareToPlay(sampleRate, blockSize);
+        const auto note = pluck(blockSize);
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        buffer.clear();
+        buffer.copyFrom(channel, 0, note.data(), blockSize);
+        juce::MidiBuffer midi;
+        fixture.plugin.processBlock(buffer, midi);
+        return fixture.plugin.takeLevels().input > 0.01f;
+    };
+    CHECK(heard(0));
+    CHECK_FALSE(heard(1)); // a singer, perhaps
+    fixture.plugin.chooseSoundCard(silverland::SoundCard::steinbergUr12);
+    CHECK_FALSE(heard(0));
+    CHECK(heard(1));
+}
+
+TEST_CASE("the gate says that it is off, and understands it") {
+    Fixture fixture;
+    auto* gate = fixture.plugin.parameters().getParameter(spec(Parameter::gate).id);
+    const auto off = juce::String::fromUTF8("éteint");
+    CHECK(gate->getCurrentValueAsText() == off);
+    CHECK(gate->getValueForText(off) == 0.0f);
+    set(fixture.plugin, Parameter::gate, -55.0f);
+    CHECK(gate->getCurrentValueAsText() == "-55.0 dB");
+    CHECK(std::abs(gate->getValueForText("-55.0 dB") - 0.5f) < 0.001f);
+}
+
 TEST_CASE("the tuning fork is kept in the project, within reason") {
     Fixture fixture;
     fixture.plugin.tuningFork = 432.0f;
@@ -898,6 +1009,214 @@ TEST_CASE("the size of the window is kept, and an undo in the host does not touc
     CHECK(fixture.plugin.editorWidth == 1120);
 }
 
+/// Lets the timers of the plugin and of its window run. Once per test: JUCE cannot start its loop
+/// again.
+void wait(int milliseconds) {
+    juce::Timer::callAfterDelay(milliseconds,
+                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+}
+
+TEST_CASE("each control of the pictures turns what is written beside it") {
+    namespace amp = scene::amp;
+    namespace pedals = scene::pedals;
+    namespace rack = scene::rack;
+    struct Place {
+        int page;
+        scene::Point at;
+        Parameter parameter;
+    };
+    constexpr float faderY = (rack::faderTop + rack::faderBottom) / 2;
+    const std::vector<Place> places{
+        {0, {93, 89}, Parameter::inputTrim},
+        {0, {scene::width - 177, 89}, Parameter::gate},
+        {0, {scene::width - 93, 89}, Parameter::output},
+        {0, pedals::compressorKnobs[0], Parameter::compressorOutput},
+        {0, pedals::compressorKnobs[1], Parameter::compressorSensitivity},
+        {0, pedals::compressorFoot, Parameter::compressorOn},
+        {0, pedals::overdriveKnobs[0], Parameter::driveDrive},
+        {0, pedals::overdriveKnobs[1], Parameter::driveAccent},
+        {0, pedals::overdriveKnobs[2], Parameter::driveTone},
+        {0, pedals::overdriveKnobs[3], Parameter::driveLevel},
+        {0, pedals::overdriveSwitch, Parameter::driveRock},
+        {0, pedals::overdriveFoot, Parameter::driveOn},
+        {0, pedals::fuzzKnobs[0], Parameter::fuzzVolume},
+        {0, pedals::fuzzKnobs[1], Parameter::fuzzFuzz},
+        {0, pedals::fuzzFoot, Parameter::fuzzOn},
+        {0, pedals::chorusKnobs[0], Parameter::chorusRate},
+        {0, pedals::chorusKnobs[1], Parameter::chorusDepth},
+        {0, {985, 500}, Parameter::chorusOn},
+        {1, {amp::knobX[0], amp::knobY}, Parameter::treble},
+        {1, {amp::knobX[1], amp::knobY}, Parameter::middle},
+        {1, {amp::knobX[2], amp::knobY}, Parameter::bass},
+        {1, {amp::knobX[3], amp::knobY}, Parameter::contour},
+        {1, {amp::knobX[4], amp::knobY}, Parameter::gain},
+        {1, {amp::knobX[5], amp::knobY}, Parameter::master},
+        {1, {amp::switchX[0], amp::switchY}, Parameter::bright},
+        {1, {amp::switchX[1], amp::switchY}, Parameter::mid},
+        {1, {amp::switchX[2], amp::switchY}, Parameter::deep},
+        {1, amp::dirty, Parameter::dirty},
+        {1, amp::standby, Parameter::play},
+        {2, scene::cab::speaker, Parameter::microphonePosition},
+        {3, rack::echoMode, Parameter::echoMode},
+        {3, {rack::echoKnobX[0], rack::echoKnobY[0]}, Parameter::echoTime},
+        {3, {rack::echoKnobX[1], rack::echoKnobY[0]}, Parameter::echoFeedback},
+        {3, {rack::echoKnobX[2], rack::echoKnobY[0]}, Parameter::echoModulation},
+        {3, {rack::echoKnobX[3], rack::echoKnobY[0]}, Parameter::echoMix},
+        {3, {rack::echoKnobX[0], rack::echoKnobY[1]}, Parameter::echoDrive},
+        {3, {rack::echoKnobX[1], rack::echoKnobY[1]}, Parameter::echoBass},
+        {3, {rack::echoKnobX[2], rack::echoKnobY[1]}, Parameter::echoTreble},
+        {3, {rack::echoKnobX[3], rack::echoKnobY[1]}, Parameter::echoWidth},
+        {3, rack::echoSync, Parameter::echoSync},
+        {3, rack::echoPower, Parameter::echoOn},
+        {3, rack::reverbMode, Parameter::spaceMode},
+        {3, {rack::faderX[0], faderY}, Parameter::spacePreDelay},
+        {3, {rack::faderX[1], faderY}, Parameter::spaceDecay},
+        {3, {rack::faderX[2], faderY}, Parameter::spaceLowCut},
+        {3, {rack::faderX[3], faderY}, Parameter::spaceHighCut},
+        {3, {rack::faderX[4], faderY}, Parameter::spaceMix},
+        {3, rack::reverbPower, Parameter::spaceOn}};
+    CHECK(places.size() == silverland::parameterCount);
+
+    Fixture fixture;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    auto& window = dynamic_cast<PluginEditor&>(*editor);
+    auto& stage = *window.getChildComponent(0);
+    const auto all = [&] {
+        std::vector<float> values;
+        for (const auto& parameter : silverland::parameterSpecs)
+            values.push_back(
+                fixture.plugin.parameters().getRawParameterValue(parameter.id)->load());
+        return values;
+    };
+    for (const auto& place : places) {
+        CAPTURE(spec(place.parameter).name, place.page, place.at.x, place.at.y);
+        window.showPage(place.page);
+        auto* under = stage.getComponentAt(juce::Point<float>(place.at.x, place.at.y).toInt());
+        const auto before = all();
+        if (auto* slider = dynamic_cast<juce::Slider*>(under)) {
+            const bool isHigh = slider->getValue() > slider->getMinimum();
+            slider->setValue(isHigh ? slider->getMinimum() : slider->getMaximum(),
+                             juce::sendNotificationSync);
+        } else {
+            auto* button = dynamic_cast<juce::Button*>(under);
+            REQUIRE(button != nullptr);
+            button->setToggleState(!button->getToggleState(), juce::sendNotificationSync);
+        }
+        const auto after = all();
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            CAPTURE(silverland::parameterSpecs[i].id);
+            CHECK((after[i] != before[i]) == (i == static_cast<std::size_t>(place.parameter)));
+        }
+    }
+}
+
+TEST_CASE("each button of the header does what it says") {
+    Fixture fixture;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    const auto press = [&](const juce::String& name) {
+        auto* button = findChild<juce::Button>(*editor, [&](const juce::Button& candidate) {
+            return candidate.getButtonText() == name || candidate.getName() == name;
+        });
+        CAPTURE(name.toStdString());
+        REQUIRE(button != nullptr);
+        CHECK_FALSE(button->getMouseClickGrabsKeyboardFocus());
+        button->onClick();
+    };
+    auto* tuner = findChild<TunerPanel>(*editor, [](const TunerPanel&) { return true; });
+    auto* guide = findChild<InputGuide>(*editor, [](const InputGuide&) { return true; });
+    press("Tuner");
+    CHECK(tuner->isVisible());
+    CHECK_FALSE(guide->isVisible());
+    tuner->setVisible(false);
+    press(juce::String::fromUTF8("Régler ma carte son"));
+    CHECK(guide->isVisible());
+    CHECK_FALSE(tuner->isVisible());
+
+    auto& presets = fixture.plugin.presets();
+    press("Son suivant");
+    CHECK(presets.currentIndex() == 1);
+    press("Son suivant");
+    CHECK(presets.currentIndex() == 2);
+    press(juce::String::fromUTF8("Son précédent"));
+    CHECK(presets.currentIndex() == 1);
+}
+
+TEST_CASE("the guide never says that all is well when it is not") {
+    Fixture fixture;
+    InputGuide guide(fixture.plugin);
+    guide.setVisible(false);
+    guide.setVisible(true);
+    const auto says = [&](float decibels, bool hasClipped = false) {
+        guide.setVisible(false); // forgets what it has heard
+        guide.setVisible(true);
+        guide.refresh(
+            {juce::Decibels::decibelsToGain(decibels), 0.0f, 0.0f, hasClipped, false, false});
+        return juce::String::fromUTF8(guide.verdict().text);
+    };
+    const auto isFine = [&](float decibels) { return says(decibels).startsWith("C'est bon"); };
+    CHECK(says(-90).startsWith("Joue un accord"));
+    CHECK(says(-29).startsWith("Un peu faible"));
+    CHECK(isFine(-27));
+    CHECK(isFine(-20));
+    CHECK(isFine(-15));
+    CHECK(says(-13).startsWith("Fort"));
+    CHECK(says(-20, true).startsWith("La carte son sature"));
+    CHECK(isFine(-20)); // and the next time the gain has been turned down
+
+    // The Input of another track, or turned by hand: it comes before the level.
+    set(fixture.plugin, Parameter::inputTrim, 6.0f);
+    CHECK(says(-20).startsWith("INPUT n'est pas"));
+    fixture.plugin.chooseSoundCard(silverland::SoundCard::steinbergUr12);
+    CHECK(isFine(-20));
+    set(fixture.plugin, Parameter::inputTrim, 0.0f);
+    CHECK(says(-20).startsWith("INPUT n'est pas"));
+}
+
+TEST_CASE("the window follows the sound: its meters, and the lamp of the gate") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::gate, -40.0f);
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    const auto lamp = [&] {
+        juce::Image image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true,
+                          juce::SoftwareImageType());
+        juce::Graphics graphics(image);
+        editor->paintEntireComponent(graphics, true);
+        const auto colour = image.getPixelAt(scene::width - 149, 49);
+        return static_cast<int>(colour.getBlue()) - static_cast<int>(colour.getRed());
+    };
+    CHECK(lamp() < 40);
+    render(fixture.plugin, pluck(4800, 0.5f));
+    render(fixture.plugin, silence(24000));
+    wait(200);
+    CHECK(fixture.plugin.takeLevels().input == 0.0f); // the window has read them
+    CHECK(lamp() > 80);
+}
+
+TEST_CASE("the microphone is heard when it moves while playing") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
+    std::vector<float> high(9600);
+    for (std::size_t i = 0; i < high.size(); ++i)
+        high[i] = 0.02f * std::sin(static_cast<float>(i) * 0.52f); // 4 kHz
+    const auto level = [&] {
+        const auto sound = render(fixture.plugin, high);
+        return peak({sound.begin() + 4800, sound.end()});
+    };
+    set(fixture.plugin, Parameter::microphonePosition, 0.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    render(fixture.plugin, high);
+    const float centre = level();
+    set(fixture.plugin, Parameter::microphonePosition, 10.0f);
+    wait(200);
+    // The convolution takes it on a thread of its own.
+    render(fixture.plugin, high);
+    juce::Thread::sleep(200);
+    render(fixture.plugin, high);
+    const float edge = level();
+    CHECK(std::max(centre, edge) > 1.3f * std::min(centre, edge));
+}
+
 TEST_CASE("the editor can be opened, looked through and closed repeatedly") {
     Fixture fixture;
     for (int i = 0; i < 5; ++i) {
@@ -925,9 +1244,7 @@ TEST_CASE("write pictures of the editor", "[.][snapshot]") {
     set(fixture.plugin, Parameter::bright, 1.0f);
     render(fixture.plugin, pluck(9600));
     const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
-    juce::Timer::callAfterDelay(500,
-                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-    juce::MessageManager::getInstance()->runDispatchLoop();
+    wait(500);
     auto& window = dynamic_cast<PluginEditor&>(*editor);
     auto* tuner = findChild<TunerPanel>(window, [](const TunerPanel&) { return true; });
     auto* guide = findChild<InputGuide>(window, [](const InputGuide&) { return true; });
