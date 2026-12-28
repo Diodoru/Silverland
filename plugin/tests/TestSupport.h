@@ -2,7 +2,6 @@
 
 #include "PluginProcessor.h"
 
-#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
@@ -15,8 +14,41 @@ namespace test {
 constexpr double sampleRate = 48000.0;
 constexpr int blockSize = 512;
 
+/// A folder for the presets of the test, removed with the object.
+class TemporaryFolder {
+public:
+    TemporaryFolder()
+        : m_folder(juce::File::getSpecialLocation(juce::File::tempDirectory)
+                       .getNonexistentChildFile("silverland-test", {}, false)) {}
+    ~TemporaryFolder() { m_folder.deleteRecursively(); }
+
+    TemporaryFolder(const TemporaryFolder&) = delete;
+    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
+
+    [[nodiscard]] const juce::File& folder() const { return m_folder; }
+
+private:
+    juce::File m_folder;
+};
+
+/// A plugin ready to play, with the JUCE message loop that its parameters need.
+struct Fixture {
+    explicit Fixture(double rate = sampleRate) { plugin.prepareToPlay(rate, blockSize); }
+
+    juce::ScopedJuceInitialiser_GUI juce;
+    TemporaryFolder presetFolder;
+
+private:
+    // On the heap, as in a host: it is too large for the stack.
+    std::unique_ptr<PluginProcessor> m_owner =
+        std::make_unique<PluginProcessor>(presetFolder.folder());
+
+public:
+    PluginProcessor& plugin = *m_owner;
+};
+
 /// A decaying two-note signal, close enough to a plucked string for these tests.
-inline std::vector<float> pluck(int length, float level = 0.3f) {
+inline std::vector<float> pluck(int length, float level = 0.05f) {
     std::vector<float> samples(static_cast<std::size_t>(length));
     for (int i = 0; i < length; ++i) {
         const double time = i / sampleRate;
@@ -27,34 +59,43 @@ inline std::vector<float> pluck(int length, float level = 0.3f) {
     return samples;
 }
 
-/// Runs a mono signal through the plugin and returns the left output.
-/// `nextLength` gives the length of each block.
-template <typename NextLength>
-std::vector<float> render(PluginProcessor& plugin, const std::vector<float>& input,
-                          NextLength nextLength) {
-    std::vector<float> output;
-    output.reserve(input.size());
-    juce::MidiBuffer midi;
+struct Stereo {
+    std::vector<float> left;
+    std::vector<float> right;
+};
 
+/// Runs a mono signal through the plugin. `nextLength` gives the length of each block.
+template <typename NextLength>
+Stereo renderStereo(PluginProcessor& plugin, const std::vector<float>& input,
+                    NextLength nextLength) {
+    Stereo output;
+    juce::MidiBuffer midi;
     for (std::size_t start = 0; start < input.size();) {
         const auto length = std::min(static_cast<std::size_t>(nextLength()), input.size() - start);
         juce::AudioBuffer<float> buffer(2, static_cast<int>(length));
         buffer.clear();
         buffer.copyFrom(0, 0, input.data() + start, static_cast<int>(length));
         plugin.processBlock(buffer, midi);
-        output.insert(output.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + length);
+        output.left.insert(output.left.end(), buffer.getReadPointer(0),
+                           buffer.getReadPointer(0) + length);
+        output.right.insert(output.right.end(), buffer.getReadPointer(1),
+                            buffer.getReadPointer(1) + length);
         start += length;
     }
     return output;
 }
 
 inline std::vector<float> render(PluginProcessor& plugin, const std::vector<float>& input) {
-    return render(plugin, input, [] { return blockSize; });
+    return renderStereo(plugin, input, [] { return blockSize; }).left;
 }
 
 inline void set(PluginProcessor& plugin, silverland::Parameter parameter, float value) {
     auto* target = plugin.parameters().getParameter(spec(parameter).id);
     target->setValueNotifyingHost(target->convertTo0to1(value));
+}
+
+inline float get(PluginProcessor& plugin, silverland::Parameter parameter) {
+    return plugin.parameters().getRawParameterValue(spec(parameter).id)->load();
 }
 
 inline float largestDifference(const std::vector<float>& a, const std::vector<float>& b) {
@@ -73,54 +114,6 @@ inline float peak(const std::vector<float>& samples) {
 
 inline bool allFinite(const std::vector<float>& samples) {
     return std::ranges::all_of(samples, [](float sample) { return std::isfinite(sample); });
-}
-
-/// A temporary WAV file, removed with the object. The samples go to the first channel.
-class WavFile {
-public:
-    explicit WavFile(const std::vector<float>& samples, double rate = sampleRate, int channels = 1,
-                     int bits = 32)
-        : m_file(juce::File::createTempFile(".wav")) {
-        using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
-
-        juce::AudioBuffer<float> buffer(channels, static_cast<int>(samples.size()));
-        buffer.clear();
-        buffer.copyFrom(0, 0, samples.data(), buffer.getNumSamples());
-
-        std::unique_ptr<juce::OutputStream> stream = m_file.createOutputStream();
-        const auto writer = juce::WavAudioFormat().createWriterFor(
-            stream, juce::AudioFormatWriterOptions()
-                        .withSampleRate(rate)
-                        .withNumChannels(channels)
-                        .withBitsPerSample(bits)
-                        .withSampleFormat(bits == 32 ? SampleFormat::floatingPoint
-                                                     : SampleFormat::integral));
-        writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples());
-    }
-    ~WavFile() { m_file.deleteFile(); }
-
-    WavFile(const WavFile&) = delete;
-    WavFile& operator=(const WavFile&) = delete;
-
-    [[nodiscard]] const juce::File& file() const { return m_file; }
-
-private:
-    juce::File m_file;
-};
-
-/// A response that changes nothing: through it, the chain is transparent.
-inline std::vector<float> impulse(int delay = 0) {
-    std::vector<float> samples(static_cast<std::size_t>(delay) + 64, 0.0f);
-    samples[static_cast<std::size_t>(delay)] = 1.0f;
-    return samples;
-}
-
-/// A long, dull response: whatever stays inside the convolution comes out loud and late.
-inline std::vector<float> longDecay() {
-    std::vector<float> samples(9600);
-    for (std::size_t i = 0; i < samples.size(); ++i)
-        samples[i] = static_cast<float>(std::exp(-static_cast<double>(i) / 1000.0));
-    return samples;
 }
 
 inline std::vector<float> silence(int length) {

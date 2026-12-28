@@ -7,56 +7,85 @@
 #include <memory>
 #include <utility>
 
+using silverland::Panel;
 using silverland::Parameter;
+using silverland::ParameterSpec;
 
 namespace {
 
 const juce::Identifier stateType{"Silverland"};
 const juce::Identifier stateVersionProperty{"stateVersion"};
-const juce::Identifier cabinetFileProperty{"cabinetFile"};
+const juce::Identifier presetProperty{"preset"};
+const juce::Identifier editorWidthProperty{"editorWidth"};
 
 /// Raise it when the meaning of a saved value changes, and convert older states on load.
-constexpr int stateVersion = 1;
+/// 2: one Dirty switch instead of two; no more presence, sag, choice of cabinet or file.
+constexpr int stateVersion = 2;
 
-constexpr int cabinetChecksPerSecond = 15;
+constexpr int microphoneChecksPerSecond = 15;
 
 /// The version of the plugin that introduced the parameters. JUCE wants it, only AU uses it.
 constexpr int versionHint = 1;
+
+/// Just under full scale: a converter that clips stays at its highest code, a hair below 1.
+constexpr float clippingLevel = 0.999f;
 
 juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
     for (const auto& spec : silverland::parameterSpecs) {
         const juce::ParameterID id{spec.id, versionHint};
-        if (spec.kind == silverland::ParameterSpec::Kind::toggle) {
+        switch (spec.kind) {
+        case ParameterSpec::Kind::toggle:
             layout.add(std::make_unique<juce::AudioParameterBool>(id, spec.name,
                                                                   spec.defaultValue >= 0.5f));
-        } else if (spec.kind == silverland::ParameterSpec::Kind::choice) {
+            break;
+        case ParameterSpec::Kind::choice: {
             juce::StringArray names;
             for (const char* name : spec.choices)
                 names.add(juce::String::fromUTF8(name));
             layout.add(std::make_unique<juce::AudioParameterChoice>(
-                id, spec.name, names, static_cast<int>(spec.defaultValue),
-                juce::AudioParameterChoiceAttributes().withAutomatable(spec.isAutomatable)));
-        } else {
+                id, spec.name, names, static_cast<int>(spec.defaultValue)));
+            break;
+        }
+        case ParameterSpec::Kind::knob: {
+            juce::NormalisableRange<float> range(spec.minimum, spec.maximum);
+            if (spec.centre > 0.0f)
+                range.setSkewForCentre(spec.centre);
+            const int decimals = spec.maximum >= 100.0f ? 0 : 1;
             layout.add(std::make_unique<juce::AudioParameterFloat>(
-                id, spec.name, juce::NormalisableRange<float>(spec.minimum, spec.maximum),
-                spec.defaultValue,
+                id, spec.name, range, spec.defaultValue,
                 juce::AudioParameterFloatAttributes()
                     .withLabel(spec.unit)
-                    .withAutomatable(spec.isAutomatable)
-                    .withStringFromValueFunction(
-                        [](float value, int) { return juce::String(value, 1); })));
+                    .withStringFromValueFunction([decimals](float value, int) {
+                        return decimals == 0 ? juce::String(juce::roundToInt(value))
+                                             : juce::String(value, decimals);
+                    })));
+            break;
+        }
         }
     }
 
     return layout;
 }
 
-/// Brings the saved values back into range. A NaN would not reach the sound, but it would be shown
-/// to the host and written again at every save. A parameter without a value is one that did not
-/// exist when the project was saved: it takes its default.
-void sanitise(juce::ValueTree& state) {
+/// Brings a saved state to what this version expects. A NaN would not reach the sound, but it would
+/// be shown to the host and written again at every save. A parameter without a value is one that
+/// did not exist when the project was saved: it takes its default.
+void convert(juce::ValueTree& state) {
+    if (static_cast<int>(state.getProperty(stateVersionProperty, 1)) < 2) {
+        const auto wasOn = [&](const char* id) {
+            return static_cast<float>(state.getChildWithProperty("id", id)["value"]) >= 0.5f;
+        };
+        juce::ValueTree dirty("PARAM");
+        dirty.setProperty("id", silverland::spec(Parameter::dirty).id, nullptr);
+        dirty.setProperty("value", wasOn("dirty_preamp") || wasOn("dirty_power") ? 1.0 : 0.0,
+                          nullptr);
+        state.appendChild(dirty, nullptr);
+        for (const char* gone : {"cabinet", "presence", "dirty_preamp", "dirty_power", "sag",
+                                 "cabinet_model", "microphone"})
+            state.removeChild(state.getChildWithProperty("id", gone), nullptr);
+    }
     for (const auto& spec : silverland::parameterSpecs) {
         auto child = state.getChildWithProperty("id", spec.id);
         if (!child.isValid())
@@ -73,16 +102,29 @@ void spreadLeft(juce::AudioBuffer<float>& buffer, int first) {
         buffer.copyFrom(channel, 0, buffer, 0, 0, buffer.getNumSamples());
 }
 
+float peakOf(std::span<const float> samples) noexcept {
+    float peak = 0.0f;
+    for (const float sample : samples)
+        peak = std::max(peak, std::abs(sample)); // a NaN never wins this comparison
+    return peak;
+}
+
+void keepHighest(std::atomic<float>& peak, float value) noexcept {
+    if (value > peak.load(std::memory_order_relaxed))
+        peak.store(value, std::memory_order_relaxed);
+}
+
 } // namespace
 
-PluginProcessor::PluginProcessor()
+PluginProcessor::PluginProcessor(const juce::File& presetFolder)
     : AudioProcessor(BusesProperties()
                          .withInput("Guitar", juce::AudioChannelSet::mono())
                          .withOutput("Output", juce::AudioChannelSet::stereo())),
-      m_parameters(*this, nullptr, stateType, makeLayout()) {
+      m_parameters(*this, nullptr, stateType, makeLayout()), m_presets(m_parameters, presetFolder) {
     for (std::size_t i = 0; i < m_values.size(); ++i)
         m_values[i] = m_parameters.getRawParameterValue(silverland::parameterSpecs[i].id);
-    startTimerHz(cabinetChecksPerSecond);
+    m_presets.load(0);
+    startTimerHz(microphoneChecksPerSecond);
 }
 
 PluginProcessor::~PluginProcessor() {
@@ -97,15 +139,35 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
            isMonoOrStereo(layout.getMainOutputChannelSet());
 }
 
+Panel PluginProcessor::panel() const noexcept {
+    Panel panel;
+    for (std::size_t i = 0; i < m_values.size(); ++i)
+        panel.values[i] =
+            silverland::parameterSpecs[i].sanitise(m_values[i]->load(std::memory_order_relaxed));
+    return panel;
+}
+
+void PluginProcessor::updateControls() noexcept {
+    const Panel now = panel();
+    m_inputTrim.setTarget(silverland::decibelsToGain(now[Parameter::inputTrim]));
+    m_amplifier.setControls(now.amplifier());
+    m_echo.setControls(now.echo(tempo()));
+    m_reverb.setControls(now.reverb());
+    m_output.setTarget(silverland::decibelsToGain(now[Parameter::output]));
+}
+
 void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     m_maximumBlockSize = std::max(maximumBlockSize, 1);
+    m_right.assign(static_cast<std::size_t>(m_maximumBlockSize), 0.0f);
+    m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
     updateControls();
     m_inputTrim.prepare(sampleRate);
     m_inputGuard.prepare(sampleRate);
     m_amplifier.prepare(sampleRate);
     m_guard.prepare(sampleRate);
-    m_cabinet.follow(cabinetSettings());
-    m_cabinet.prepare(sampleRate, m_maximumBlockSize, isOn(Parameter::cabinet));
+    m_cabinet.prepare(sampleRate, m_maximumBlockSize);
+    m_echo.prepare(sampleRate);
+    m_reverb.prepare(sampleRate);
     m_output.prepare(sampleRate);
     m_wasBypassed = false;
 }
@@ -116,51 +178,16 @@ void PluginProcessor::reset() {
     m_inputGuard.reset();
     m_amplifier.reset();
     m_guard.reset();
-    m_cabinet.reset(isOn(Parameter::cabinet));
+    m_cabinet.reset();
+    m_echo.reset();
+    m_reverb.reset();
     m_output.reset();
 }
 
-float PluginProcessor::value(Parameter parameter) const noexcept {
-    return spec(parameter).sanitise(
-        m_values[static_cast<std::size_t>(parameter)]->load(std::memory_order_relaxed));
-}
-
-bool PluginProcessor::isOn(Parameter parameter) const noexcept {
-    return value(parameter) >= 0.5f;
-}
-
-silverland::CabinetSettings PluginProcessor::cabinetSettings() const noexcept {
-    const auto choice = [this](Parameter parameter) {
-        return static_cast<int>(value(parameter) + 0.5f);
-    };
-    return {static_cast<silverland::CabinetModel>(choice(Parameter::cabinetModel)),
-            static_cast<silverland::Microphone>(choice(Parameter::microphone)),
-            value(Parameter::microphonePosition)};
-}
-
-/// The knobs of the cabinet can move from any thread, the audio thread included. The cabinet is
-/// computed here, on the message thread.
+/// The microphone can move from any thread, the audio thread included. The cabinet is computed
+/// here, on the message thread.
 void PluginProcessor::timerCallback() {
-    m_cabinet.follow(cabinetSettings());
-}
-
-void PluginProcessor::updateControls() noexcept {
-    m_inputTrim.setTarget(silverland::decibelsToGain(value(Parameter::inputTrim)));
-    m_output.setTarget(silverland::decibelsToGain(value(Parameter::output)));
-    m_amplifier.setControls({.volume = value(Parameter::volume),
-                             .treble = value(Parameter::treble),
-                             .middle = value(Parameter::middle),
-                             .bass = value(Parameter::bass),
-                             .presence = value(Parameter::presence),
-                             .master = value(Parameter::master),
-                             .bright = isOn(Parameter::bright),
-                             .midBoost = isOn(Parameter::midBoost),
-                             .deep = isOn(Parameter::deep),
-                             .dirtyPreamp = isOn(Parameter::dirtyPreamp),
-                             .dirtyPower = isOn(Parameter::dirtyPower),
-                             .reverb = value(Parameter::reverb),
-                             .dwell = value(Parameter::dwell),
-                             .sag = value(Parameter::sag)});
+    m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
 }
 
 void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
@@ -170,6 +197,12 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (length == 0 || buffer.getNumChannels() == 0 || m_maximumBlockSize == 0)
         return;
 
+    double beatsPerMinute = 0.0;
+    if (const auto* transport = getPlayHead())
+        if (const auto position = transport->getPosition())
+            beatsPerMinute = position->getBpm().orFallback(0.0);
+    m_tempo.store(beatsPerMinute, std::memory_order_relaxed);
+
     // Nothing ran during the bypass: without this, the last notes played before it would come out.
     if (std::exchange(m_wasBypassed, false))
         reset();
@@ -177,14 +210,20 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     updateControls();
 
     // A host should never exceed the block size it announced. If one does, cut the block instead
-    // of writing past the end of the convolution buffers.
-    float* left = buffer.getWritePointer(0);
+    // of writing past the end of the buffers.
+    const bool isStereo = getMainBusNumOutputChannels() > 1 && buffer.getNumChannels() > 1;
     for (int start = 0; start < length; start += m_maximumBlockSize) {
-        const int count = std::min(m_maximumBlockSize, length - start);
-        processMono({left + start, static_cast<std::size_t>(count)});
+        const auto count = static_cast<std::size_t>(std::min(m_maximumBlockSize, length - start));
+        const std::span left{buffer.getWritePointer(0) + start, count};
+        const std::span right = isStereo ? std::span{buffer.getWritePointer(1) + start, count}
+                                         : std::span{m_right}.first(count);
+        processStereo(left, right);
+        if (!isStereo)
+            for (std::size_t i = 0; i < count; ++i)
+                left[i] = (left[i] + right[i]) / 2;
     }
-
-    spreadLeft(buffer, 1);
+    for (int channel = isStereo ? 2 : 1; channel < buffer.getNumChannels(); ++channel)
+        buffer.clear(channel, 0, length);
 }
 
 void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
@@ -195,61 +234,53 @@ void PluginProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juc
         spreadLeft(buffer, inputs);
 }
 
-void PluginProcessor::processMono(std::span<float> samples) noexcept {
-    float peak = 0.0f;
-    for (const float sample : samples)
-        peak = std::max(peak, std::abs(sample)); // a NaN never wins this comparison
-    if (peak > m_inputPeak.load(std::memory_order_relaxed))
-        m_inputPeak.store(peak, std::memory_order_relaxed);
-
-    m_inputTrim.process(samples);
+void PluginProcessor::processStereo(std::span<float> left, std::span<float> right) noexcept {
+    if (peakOf(left) >= clippingLevel)
+        m_interfaceClipped.store(true, std::memory_order_relaxed);
 
     // The first guard keeps a broken input away from the capacitors of the amplifier, which would
     // take a long time to recover. The second one is for the amplifier itself.
-    [[maybe_unused]] const bool brokenInput = m_inputGuard.process(samples);
-    m_amplifier.process(samples);
-    if (m_guard.process(samples))
+    m_inputTrim.process(left);
+    [[maybe_unused]] const bool brokenInput = m_inputGuard.process(left);
+    keepHighest(m_inputPeak, peakOf(left));
+    m_amplifier.process(left);
+    if (m_guard.process(left))
         m_amplifier.reset();
+    m_cabinet.process(left, isNonRealtime());
 
-    m_cabinet.process(samples, isOn(Parameter::cabinet), isNonRealtime());
-    m_output.process(samples);
-    if (silverland::applyCeiling(samples))
+    std::ranges::copy(left, right.begin());
+    m_echo.process(left, right);
+    keepHighest(m_echoPeak, peakOf(left));
+    m_reverb.process(left, right);
+
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        const float gain = m_output.next();
+        left[i] *= gain;
+        right[i] *= gain;
+    }
+    const bool leftClipped = silverland::applyCeiling(left);
+    const bool rightClipped = silverland::applyCeiling(right);
+    if (leftClipped || rightClipped)
         m_outputClipped.store(true, std::memory_order_relaxed);
+    keepHighest(m_outputPeak, std::max(peakOf(left), peakOf(right)));
+}
+
+PluginProcessor::Levels PluginProcessor::takeLevels() noexcept {
+    return {m_inputPeak.exchange(0.0f), m_outputPeak.exchange(0.0f), m_echoPeak.exchange(0.0f),
+            m_interfaceClipped.exchange(false), m_outputClipped.exchange(false)};
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
-    // The springs ring for some 4 seconds. The host must not cut them at the end of a render.
-    return silverland::maximumImpulseResponseSeconds + 4.0;
-}
-
-juce::Result PluginProcessor::loadCabinet(const juce::File& file) {
-    const auto result = m_cabinet.load(file);
-    if (result.wasOk())
-        updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
-    return result;
-}
-
-void PluginProcessor::useBuiltInCabinet() {
-    m_cabinet.useBuiltIn(cabinetSettings());
-    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
-}
-
-void PluginProcessor::apply(const silverland::Preset& preset) {
-    const auto set = [this](std::size_t index, float value) {
-        auto* parameter = m_parameters.getParameter(silverland::parameterSpecs[index].id);
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
-        parameter->endChangeGesture();
-    };
-    set(static_cast<std::size_t>(Parameter::output), preset.output);
-    for (std::size_t i = 0; i < preset.values.size(); ++i)
-        set(silverland::Preset::firstParameter + i, preset.values[i]);
+    // The longest reverb, after a few repeats of the longest echo. The host must not cut them at
+    // the end of a render.
+    return 20.0;
 }
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destination) {
     auto state = m_parameters.copyState();
     state.setProperty(stateVersionProperty, stateVersion, nullptr);
-    state.setProperty(cabinetFileProperty, m_cabinet.file().getFullPathName(), nullptr);
+    state.setProperty(presetProperty, m_presets.currentName(), nullptr);
+    state.setProperty(editorWidthProperty, editorWidth.load(), nullptr);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
 }
@@ -260,12 +291,11 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
         return;
 
     auto state = juce::ValueTree::fromXml(*xml);
-    sanitise(state);
+    convert(state);
     m_parameters.replaceState(state);
-
-    const auto path = state[cabinetFileProperty].toString();
-    m_cabinet.restore(juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File(),
-                      cabinetSettings());
+    m_presets.recall(state[presetProperty].toString());
+    editorWidth = static_cast<int>(state[editorWidthProperty]);
+    m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
 }
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor() {

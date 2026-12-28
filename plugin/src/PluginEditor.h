@@ -1,71 +1,50 @@
 #pragma once
 
-#include "AmpLookAndFeel.h"
+#include "Header.h"
+#include "Overlays.h"
+#include "Pictures.h"
 #include "PluginProcessor.h"
+#include "Theme.h"
+#include "Views.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
 #include <memory>
 
-/// The front panel of the amplifier above, and below it what belongs to the plugin: input level,
-/// starting points, cabinet and output.
+/// The window: one page at a time, under a header that never changes and above a line of help.
+/// Everything is laid out in points of a 1120 by 720 stage, which is scaled as a whole.
 class PluginEditor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit PluginEditor(PluginProcessor& processor);
     ~PluginEditor() override;
 
-    void paint(juce::Graphics& graphics) override;
     void resized() override;
-    void mouseDown(const juce::MouseEvent& event) override;
+    void paint(juce::Graphics& graphics) override;
+    /// 0: amplifier, 1: cabinet, 2: echo and reverb.
+    void showPage(int page);
+    void showGuide();
 
 private:
-    struct Knob {
-        juce::Slider slider;
-        juce::Label label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
-    struct Switch {
-        juce::ToggleButton button;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
-    };
+    /// The line at the bottom, which explains whatever is under the mouse.
+    class HelpLine;
 
-    struct Choice {
-        juce::ComboBox box;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
-    };
-
-    void add(Knob& knob, silverland::Parameter parameter, const char* help);
-    void add(Switch& toggle, silverland::Parameter parameter, const char* help);
-    void add(Choice& choice, silverland::Parameter parameter, const char* help);
-    void choosePreset();
-    void chooseCabinet();
     void timerCallback() override;
+    void askWhereToSave();
+    void askToRemove();
+    void saveAs(const juce::String& name);
 
     PluginProcessor& m_processor;
-    AmpLookAndFeel m_lookAndFeel;
-    juce::TooltipWindow m_help{this, 500};
+    juce::SharedResourcePointer<Pictures> m_pictures;
+    Theme m_theme;
 
-    std::array<Knob, 9> m_ampKnobs;
-    std::array<Switch, 3> m_boosts;
-    std::array<Switch, 2> m_dirt;
-
-    Knob m_inputTrim;
-    Knob m_output;
-    Switch m_cabinet;
-    Choice m_cabinetModel;
-    Choice m_microphone;
-    Knob m_microphonePosition;
-    juce::ComboBox m_presets;
-    juce::TextButton m_loadButton;
-    juce::TextButton m_builtInButton;
-    juce::Label m_cabinetName;
-    std::unique_ptr<juce::FileChooser> m_fileChooser;
-
-    juce::Rectangle<int> m_meterArea;
-    float m_inputLevel = 0.0f;
-    bool m_inputClipped = false;
-    bool m_outputClipped = false;
+    juce::Component m_stage;
+    std::array<std::unique_ptr<View>, Header::pageCount> m_views;
+    int m_page = 0;
+    Header m_header;
+    std::unique_ptr<HelpLine> m_help;
+    InputGuide m_guide;
+    Question m_question;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditor)
 };

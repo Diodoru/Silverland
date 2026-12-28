@@ -9,18 +9,41 @@ juce_add_plugin(Silverland
     VST3_CATEGORIES Fx Distortion
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
+# The pictures of the interface, rendered by the tool in art/.
+juce_add_binary_data(silverland_pictures SOURCES
+    assets/amp-off.jpg
+    assets/amp-on.jpg
+    assets/cab.jpg
+    assets/fader.png
+    assets/microphone.png
+    assets/rack-off.jpg
+    assets/rack-on.jpg)
+
 set(sources
-    src/AmpLookAndFeel.cpp
     src/CabinetSlot.cpp
+    src/Controls.cpp
+    src/Header.cpp
+    src/Overlays.cpp
+    src/Pictures.cpp
     src/PluginEditor.cpp
-    src/PluginProcessor.cpp)
+    src/PluginProcessor.cpp
+    src/PresetLibrary.cpp
+    src/Theme.cpp
+    src/Views.cpp)
 
 target_sources(Silverland PRIVATE
     ${sources}
-    src/AmpLookAndFeel.h
     src/CabinetSlot.h
+    src/Controls.h
+    src/Header.h
+    src/Overlays.h
+    src/Pictures.h
     src/PluginEditor.h
-    src/PluginProcessor.h)
+    src/PluginProcessor.h
+    src/PresetLibrary.h
+    src/SceneLayout.h
+    src/Theme.h
+    src/Views.h)
 target_include_directories(Silverland PUBLIC src)
 silverland_strict_sources(${sources})
 
@@ -36,6 +59,7 @@ target_link_libraries(Silverland
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        silverland_pictures
     PUBLIC
         silverland_dsp
         juce::juce_recommended_config_flags)
@@ -45,7 +69,8 @@ target_link_libraries(Silverland
 set(test_sources
     tests/AllocationProbe.cpp
     tests/CabinetSlotTests.cpp
-    tests/PluginProcessorTests.cpp)
+    tests/PluginProcessorTests.cpp
+    tests/PresetLibraryTests.cpp)
 
 add_executable(silverland_plugin_tests ${test_sources} tests/AllocationProbe.h tests/TestSupport.h)
 target_include_directories(silverland_plugin_tests SYSTEM PRIVATE

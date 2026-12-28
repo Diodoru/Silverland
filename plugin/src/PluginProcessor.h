@@ -1,22 +1,25 @@
 #pragma once
 
 #include "CabinetSlot.h"
+#include "PresetLibrary.h"
 #include "silverland/dsp/Amplifier.h"
 #include "silverland/dsp/FaultGuard.h"
-#include "silverland/dsp/Parameters.h"
-#include "silverland/dsp/Presets.h"
+#include "silverland/dsp/Panel.h"
 #include "silverland/dsp/SmoothedGain.h"
+#include "silverland/dsp/StudioReverb.h"
+#include "silverland/dsp/TapeEcho.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
 #include <atomic>
+#include <vector>
 
-/// The VST3 shell. The guitar is mono: the left input goes through the chain, and the result is
-/// copied to both outputs.
+/// The VST3 shell. The guitar is mono: the left input goes through the amplifier and its cabinet,
+/// then becomes stereo in the echo and the reverb.
 class PluginProcessor final : public juce::AudioProcessor, private juce::Timer {
 public:
-    PluginProcessor();
+    explicit PluginProcessor(const juce::File& presetFolder = PresetLibrary::defaultFolder());
     ~PluginProcessor() override;
 
     void prepareToPlay(double sampleRate, int maximumBlockSize) override;
@@ -49,39 +52,52 @@ public:
     // For the editor, on the message thread.
 
     juce::AudioProcessorValueTreeState& parameters() { return m_parameters; }
-    const CabinetSlot& cabinet() const { return m_cabinet; }
-    juce::Result loadCabinet(const juce::File& file);
-    void useBuiltInCabinet();
-    void apply(const silverland::Preset& preset);
+    PresetLibrary& presets() { return m_presets; }
 
-    /// The highest input level since the last call, before any gain. 1 is the clipping point of
-    /// the audio interface.
-    float takeInputPeak() noexcept { return m_inputPeak.exchange(0.0f); }
+    /// Loudest levels since the last call. 1 is full scale.
+    struct Levels {
+        float input; // after the input knob
+        float output;
+        float echo;
+        bool interfaceClipped; // the converter itself, before the input knob
+        bool outputClipped;
+    };
+    Levels takeLevels() noexcept;
 
-    /// True if the output has hit the ceiling since the last call.
-    bool takeOutputClipped() noexcept { return m_outputClipped.exchange(false); }
+    /// The tempo of the host, or 0 if it does not give any.
+    double tempo() const noexcept { return m_tempo.load(std::memory_order_relaxed); }
+
+    /// The last size of the window, kept in the project.
+    std::atomic<int> editorWidth{0};
 
 private:
-    float value(silverland::Parameter parameter) const noexcept;
-    bool isOn(silverland::Parameter parameter) const noexcept;
-    silverland::CabinetSettings cabinetSettings() const noexcept;
+    silverland::Panel panel() const noexcept;
     void timerCallback() override;
     void updateControls() noexcept;
-    void processMono(std::span<float> samples) noexcept;
+    void processStereo(std::span<float> left, std::span<float> right) noexcept;
 
     juce::AudioProcessorValueTreeState m_parameters;
-    std::array<std::atomic<float>*, silverland::parameterSpecs.size()> m_values{};
+    std::array<std::atomic<float>*, silverland::parameterCount> m_values{};
+    PresetLibrary m_presets;
 
     silverland::SmoothedGain m_inputTrim;
     silverland::FaultGuard m_inputGuard;
     silverland::Amplifier m_amplifier;
     silverland::FaultGuard m_guard;
     CabinetSlot m_cabinet;
+    silverland::TapeEcho m_echo;
+    silverland::StudioReverb m_reverb;
     silverland::SmoothedGain m_output;
 
     int m_maximumBlockSize = 0;
+    std::vector<float> m_right; // when the output is mono
     bool m_wasBypassed = false;
+
+    std::atomic<double> m_tempo{0.0};
     std::atomic<float> m_inputPeak{0.0f};
+    std::atomic<float> m_outputPeak{0.0f};
+    std::atomic<float> m_echoPeak{0.0f};
+    std::atomic<bool> m_interfaceClipped{false};
     std::atomic<bool> m_outputClipped{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginProcessor)

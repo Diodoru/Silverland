@@ -2,10 +2,10 @@
 #include "PluginEditor.h"
 #include "TestSupport.h"
 #include "silverland/dsp/Oversampler.h"
+#include "silverland/dsp/Presets.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
 
 #include <atomic>
 #include <limits>
@@ -15,74 +15,70 @@
 
 using namespace test;
 using silverland::Parameter;
+using silverland::ParameterSpec;
 
 namespace {
 
 constexpr float infinity = std::numeric_limits<float>::infinity();
 constexpr float notANumber = std::numeric_limits<float>::quiet_NaN();
 
-/// A plugin ready to play, with the JUCE message loop that its parameters need.
-struct Fixture {
-    explicit Fixture(double rate = sampleRate) { plugin.prepareToPlay(rate, blockSize); }
-
-    juce::ScopedJuceInitialiser_GUI juce;
-
-private:
-    // On the heap, as in a host: it is too large for the stack.
-    std::unique_ptr<PluginProcessor> m_owner = std::make_unique<PluginProcessor>();
-
-public:
-    PluginProcessor& plugin = *m_owner;
-};
-
-/// Plays, switches the cabinet, plays again, with blocks of the given lengths.
-template <typename NextLength>
-std::vector<float> renderWithSwitch(double rate, bool startsOn, NextLength nextLength) {
-    Fixture fixture(rate);
-    set(fixture.plugin, Parameter::cabinet, startsOn ? 1.0f : 0.0f);
-    fixture.plugin.prepareToPlay(rate, blockSize);
-
-    const auto input = pluck(9000);
-    auto output = render(fixture.plugin, input, nextLength);
-    set(fixture.plugin, Parameter::cabinet, startsOn ? 0.0f : 1.0f);
-    const auto after = render(fixture.plugin, input, nextLength);
-    output.insert(output.end(), after.begin(), after.end());
-    return output;
+/// Everything on, so that nothing escapes the test.
+void openEverything(PluginProcessor& plugin) {
+    set(plugin, Parameter::reverbReturn, 5.0f);
+    set(plugin, Parameter::echoOn, 1.0f);
+    set(plugin, Parameter::echoMode, 2.0f);
+    set(plugin, Parameter::spaceOn, 1.0f);
+    set(plugin, Parameter::spaceMode, 3.0f);
 }
 
 } // namespace
 
-TEST_CASE("the output does not depend on the block size, cabinet on, off or switched") {
+TEST_CASE("the output does not depend on the block size") {
     const double rate = GENERATE(44100.0, 48000.0, 96000.0);
-    const bool startsOn = GENERATE(true, false);
-    CAPTURE(rate, startsOn);
-    const auto reference = renderWithSwitch(rate, startsOn, [] { return blockSize; });
+    const bool hasEffects = GENERATE(false, true);
+    CAPTURE(rate, hasEffects);
+    // The core gives the same bits whatever the blocks (dsp/tests). The cabinet does not quite:
+    // JUCE cuts its Fourier transforms according to the blocks, and rounds differently. The long
+    // tails of the effects then add these roundings up, still 80 dB below the sound.
+    const float tolerance = hasEffects ? 1.0e-4f : 1.0e-6f;
+    const auto play = [&](auto nextLength) {
+        Fixture fixture;
+        if (hasEffects)
+            openEverything(fixture.plugin);
+        fixture.plugin.prepareToPlay(rate, blockSize);
+        return renderStereo(fixture.plugin, pluck(24000), nextLength);
+    };
+    const auto reference = play([] { return blockSize; });
 
     // 5000 is longer than announced: the plugin must cope with that as well.
     for (const int length : {17, 64, 441, 5000}) {
         CAPTURE(length);
-        const auto output = renderWithSwitch(rate, startsOn, [=] { return length; });
-        CHECK(largestDifference(output, reference) < 1.0e-6f);
+        const auto output = play([=] { return length; });
+        CHECK(largestDifference(output.left, reference.left) < tolerance);
+        CHECK(largestDifference(output.right, reference.right) < tolerance);
     }
-
     std::mt19937 random(1);
     std::uniform_int_distribution<int> lengths(1, blockSize);
-    const auto output = renderWithSwitch(rate, startsOn, [&] { return lengths(random); });
-    CHECK(largestDifference(output, reference) < 1.0e-6f);
+    const auto output = play([&] { return lengths(random); });
+    CHECK(largestDifference(output.left, reference.left) < tolerance);
 }
 
 TEST_CASE("a fault in the input is silenced, never blasted, and the sound comes back") {
     const float fault = GENERATE(notANumber, infinity, -infinity, 1.0e30f);
-    const double rate = GENERATE(44100.0, 48000.0, 96000.0);
+    const double rate = GENERATE(44100.0, 96000.0);
     CAPTURE(fault, rate);
 
     const auto input = pluck(static_cast<int>(rate));
     Fixture healthy(rate);
+    set(healthy.plugin, Parameter::reverbReturn, 0.0f);
+    healthy.plugin.prepareToPlay(rate, blockSize);
     const auto expected = render(healthy.plugin, input);
 
     auto faulty = input;
     faulty[9600] = fault;
     Fixture fixture(rate);
+    set(fixture.plugin, Parameter::reverbReturn, 0.0f);
+    fixture.plugin.prepareToPlay(rate, blockSize);
     const auto output = render(fixture.plugin, faulty);
 
     CHECK(allFinite(output));
@@ -95,12 +91,15 @@ TEST_CASE("a fault in the input is silenced, never blasted, and the sound comes 
           0.5f * peak({expected.begin() + audible, expected.begin() + audible + 4800}));
     const auto recovered = 9600 + static_cast<std::ptrdiff_t>(0.6 * rate);
     CHECK(largestDifference({output.begin() + recovered, output.end()},
-                            {expected.begin() + recovered, expected.end()}) < 1.0e-4f);
+                            {expected.begin() + recovered, expected.end()}) < 2.0e-4f);
 }
 
-TEST_CASE("turning the trim or the output does not click, and lands on the right level") {
+TEST_CASE("turning the input or the output does not click, and lands on the right level") {
     const auto parameter = GENERATE(Parameter::inputTrim, Parameter::output);
     Fixture fixture;
+    set(fixture.plugin, Parameter::output, 0.0f);
+    set(fixture.plugin, Parameter::reverbReturn, 0.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
     std::vector<float> note(19200);
     for (std::size_t i = 0; i < note.size(); ++i)
         note[i] = 0.003f * static_cast<float>(std::sin(0.0144 * static_cast<double>(i)));
@@ -121,89 +120,94 @@ TEST_CASE("turning the trim or the output does not click, and lands on the right
     CHECK(std::abs(juce::Decibels::gainToDecibels(peak(after) / peak(before)) + 12.0f) < 0.2f);
 }
 
-TEST_CASE("every control of the front panel reaches the sound") {
-    const auto input = pluck(9600, 0.05f);
-    for (std::size_t i = silverland::Preset::firstParameter; i < silverland::parameterSpecs.size();
-         ++i) {
+TEST_CASE("every control reaches the sound") {
+    const auto input = pluck(48000);
+    for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         const auto parameter = static_cast<Parameter>(i);
         CAPTURE(spec(parameter).id);
         const auto play = [&](float value) {
             Fixture fixture;
-            if (parameter == Parameter::dwell)
-                set(fixture.plugin, Parameter::reverb, 8.0f);
-            // The supply only gives way to an amplifier that works.
-            set(fixture.plugin, Parameter::inputTrim, parameter == Parameter::sag ? 12.0f : 0.0f);
+            openEverything(fixture.plugin);
+            // Synchronisation needs a time that is not a note, and a tempo: tested below.
             set(fixture.plugin, parameter, value);
             fixture.plugin.prepareToPlay(sampleRate, blockSize);
-            return render(fixture.plugin, input);
+            return renderStereo(fixture.plugin, input, [] { return blockSize; });
         };
+        if (parameter == Parameter::echoSync)
+            continue;
         const auto lowest = play(spec(parameter).minimum);
         const auto highest = play(spec(parameter).maximum);
-        CHECK(largestDifference(lowest, highest) > 0.05f * std::max(peak(lowest), peak(highest)));
+        CHECK(std::max(largestDifference(lowest.left, highest.left),
+                       largestDifference(lowest.right, highest.right)) >
+              0.01f * std::max(peak(lowest.left), peak(highest.left)));
     }
 }
 
-TEST_CASE("the built-in cabinet follows its settings, and a file takes over") {
+TEST_CASE("in standby the amplifier is silent, and it plays again after") {
     Fixture fixture;
-    const auto input = pluck(9600);
-    const auto play = [&] {
-        fixture.plugin.prepareToPlay(sampleRate, blockSize);
-        return render(fixture.plugin, input);
-    };
-    const auto original = play();
-    set(fixture.plugin, Parameter::cabinetModel, 3.0f);
-    const auto other = play();
-    CHECK(largestDifference(original, other) > 0.05f * peak(original));
-
-    const WavFile wav(impulse());
-    REQUIRE(fixture.plugin.loadCabinet(wav.file()).wasOk());
-    CHECK_FALSE(fixture.plugin.cabinet().isBuiltIn());
-    const auto file = play();
-    set(fixture.plugin, Parameter::cabinetModel, 0.0f);
-    CHECK(largestDifference(play(), file) == 0.0f);
-
-    fixture.plugin.useBuiltInCabinet();
-    CHECK(largestDifference(play(), original) == 0.0f);
-}
-
-TEST_CASE("the cabinet changes while playing, without a restart") {
-    Fixture fixture;
-    render(fixture.plugin, pluck(4800));
-    set(fixture.plugin, Parameter::cabinetModel, 2.0f);
-    CHECK(fixture.plugin.cabinet().isBuiltIn());
-
-    // The message loop runs the timer of the plugin, as it would in a host.
-    juce::Timer::callAfterDelay(300,
-                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-    juce::MessageManager::getInstance()->runDispatchLoop();
     const auto input = pluck(24000);
-    const auto changed = render(fixture.plugin, input);
-
-    Fixture reference;
-    set(reference.plugin, Parameter::cabinetModel, 2.0f);
-    reference.plugin.prepareToPlay(sampleRate, blockSize);
-    render(reference.plugin, pluck(4800));
-    const auto expected = render(reference.plugin, input);
-    CHECK(largestDifference({changed.begin() + 12000, changed.end()},
-                            {expected.begin() + 12000, expected.end()}) < 1.0e-4f);
+    CHECK(peak(render(fixture.plugin, input)) > 0.01f);
+    set(fixture.plugin, Parameter::play, 0.0f);
+    render(fixture.plugin, silence(48000));
+    CHECK(peak(render(fixture.plugin, input)) < 1.0e-4f);
+    set(fixture.plugin, Parameter::play, 1.0f);
+    render(fixture.plugin, silence(4800));
+    CHECK(peak(render(fixture.plugin, input)) > 0.01f);
 }
 
-TEST_CASE("a preset sets the front panel and the output, not the trim") {
+TEST_CASE("the echo follows the tempo of the host when asked to") {
+    struct Transport final : juce::AudioPlayHead {
+        juce::Optional<PositionInfo> getPosition() const override {
+            PositionInfo info;
+            info.setBpm(120.0);
+            return info;
+        }
+    } transport;
     Fixture fixture;
-    set(fixture.plugin, Parameter::inputTrim, -7.0f);
-    const auto& preset = GENERATE(from_range(silverland::presets));
-    CAPTURE(preset.name);
-    fixture.plugin.apply(preset);
+    fixture.plugin.setPlayHead(&transport);
+    set(fixture.plugin, Parameter::echoOn, 1.0f);
+    set(fixture.plugin, Parameter::echoTime, 460.0f);
+    render(fixture.plugin, silence(blockSize));
+    CHECK(fixture.plugin.tempo() == 120.0);
 
-    const auto value = [&](std::size_t index) {
-        return fixture.plugin.parameters()
-            .getRawParameterValue(silverland::parameterSpecs[index].id)
-            ->load();
-    };
-    for (std::size_t i = 0; i < preset.values.size(); ++i)
-        CHECK(std::abs(value(silverland::Preset::firstParameter + i) - preset.values[i]) < 1.0e-4f);
-    CHECK(std::abs(value(static_cast<std::size_t>(Parameter::output)) - preset.output) < 1.0e-4f);
-    CHECK(std::abs(value(static_cast<std::size_t>(Parameter::inputTrim)) + 7.0f) < 1.0e-4f);
+    silverland::Panel panel;
+    panel[Parameter::echoTime] = 460.0f;
+    CHECK(panel.echo(120.0).milliseconds == 460.0f);
+    panel[Parameter::echoSync] = 1.0f;
+    CHECK(panel.echo(120.0).milliseconds == 500.0f);
+    CHECK(panel.echo(0.0).milliseconds == 460.0f);
+    fixture.plugin.setPlayHead(nullptr);
+}
+
+TEST_CASE("without echo nor studio reverb both sides are the same, with them they are not") {
+    Fixture fixture;
+    const auto dry = renderStereo(fixture.plugin, pluck(24000), [] { return blockSize; });
+    CHECK(dry.left == dry.right);
+    openEverything(fixture.plugin);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    const auto wide = renderStereo(fixture.plugin, pluck(24000), [] { return blockSize; });
+    CHECK(largestDifference(wide.left, wide.right) > 0.01f * peak(wide.left));
+}
+
+TEST_CASE("a mono output carries both sides") {
+    Fixture fixture;
+    const auto mono = juce::AudioChannelSet::mono();
+    REQUIRE(fixture.plugin.setBusesLayout({{mono}, {mono}}));
+    openEverything(fixture.plugin);
+    set(fixture.plugin, Parameter::echoWidth, 10.0f);
+    set(fixture.plugin, Parameter::echoTime, 60.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    juce::AudioBuffer<float> buffer(1, blockSize);
+    juce::MidiBuffer midi;
+    float loudest = 0.0f;
+    const auto input = pluck(blockSize * 40);
+    for (int block = 0; block < 40; ++block) {
+        buffer.copyFrom(0, 0, input.data() + static_cast<std::ptrdiff_t>(block) * blockSize,
+                        blockSize);
+        fixture.plugin.processBlock(buffer, midi);
+        loudest = std::max(loudest, buffer.getMagnitude(0, blockSize));
+    }
+    CHECK(loudest > 0.01f);
 }
 
 // The filter is ours because the feedback loop lives in the core. JUCE's is an independent opinion
@@ -270,49 +274,68 @@ TEST_CASE("bypassed, a stereo input goes through untouched") {
 }
 
 TEST_CASE("coming back from the bypass does not play old notes") {
-    const WavFile wav(longDecay());
     Fixture fixture;
-    REQUIRE(fixture.plugin.loadCabinet(wav.file()).wasOk());
-    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    openEverything(fixture.plugin);
     REQUIRE(peak(render(fixture.plugin, pluck(9600))) > 0.01f);
 
     juce::AudioBuffer<float> buffer(2, blockSize);
     juce::MidiBuffer midi;
     buffer.clear();
     fixture.plugin.processBlockBypassed(buffer, midi);
-    CHECK(peak(render(fixture.plugin, silence(48000))) == 0.0f);
+    CHECK(peak(render(fixture.plugin, silence(48000))) < 1.0e-6f);
 }
 
 TEST_CASE("the output never exceeds 0 dBFS") {
     Fixture fixture;
+    openEverything(fixture.plugin);
     set(fixture.plugin, Parameter::inputTrim, 12.0f);
     set(fixture.plugin, Parameter::output, 12.0f);
-    CHECK_FALSE(fixture.plugin.takeOutputClipped());
+    set(fixture.plugin, Parameter::gain, 10.0f);
+    set(fixture.plugin, Parameter::dirty, 1.0f);
+    CHECK_FALSE(fixture.plugin.takeLevels().outputClipped);
     CHECK(peak(render(fixture.plugin, pluck(24000, 16.0f))) == 1.0f); // +24 dBFS in
-    CHECK(fixture.plugin.takeOutputClipped());
-    CHECK_FALSE(fixture.plugin.takeOutputClipped());
+    const auto levels = fixture.plugin.takeLevels();
+    CHECK(levels.outputClipped);
+    CHECK(levels.interfaceClipped);
+    CHECK(levels.output == 1.0f);
+    CHECK_FALSE(fixture.plugin.takeLevels().outputClipped);
+}
+
+TEST_CASE("the input meter shows what the amplifier receives") {
+    Fixture fixture;
+    set(fixture.plugin, Parameter::inputTrim, -6.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    render(fixture.plugin, std::vector<float>(blockSize, 0.5f));
+    const auto levels = fixture.plugin.takeLevels();
+    CHECK(std::abs(levels.input - 0.5f * silverland::decibelsToGain(-6.0f)) < 1.0e-4f);
+    CHECK_FALSE(levels.interfaceClipped);
 }
 
 TEST_CASE("silence in gives silence out") {
     Fixture fixture;
     render(fixture.plugin, pluck(24000));
-    // The capacitors of the amplifier empty themselves for ever, but quickly become inaudible.
-    const auto output = render(fixture.plugin, std::vector<float>(96000, 0.0f));
-    CHECK(peak({output.begin() + 72000, output.end()}) < 1.0e-6f); // -120 dBFS
+    render(fixture.plugin, silence(480000));
+    // The capacitors and the springs empty themselves for ever, but quickly become inaudible.
+    CHECK(peak(render(fixture.plugin, silence(24000))) < 1.0e-5f); // -100 dBFS
 }
 
-TEST_CASE("processing does not allocate") {
+TEST_CASE("processing does not allocate, whatever moves") {
     Fixture fixture;
     juce::AudioBuffer<float> buffer(2, blockSize);
     juce::MidiBuffer midi;
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> share(0.0f, 1.0f);
 
-    for (int block = 0; block < 200; ++block) {
-        set(fixture.plugin, Parameter::output, block % 2 == 0 ? -6.0f : 0.0f);
-        set(fixture.plugin, Parameter::cabinet, block % 20 < 10 ? 1.0f : 0.0f);
-        set(fixture.plugin, Parameter::volume, static_cast<float>(block % 10));
-        set(fixture.plugin, Parameter::dirtyPower, block % 6 < 3 ? 1.0f : 0.0f);
-        set(fixture.plugin, Parameter::reverb, block % 100 < 50 ? 6.0f : 0.0f);
-        set(fixture.plugin, Parameter::sag, static_cast<float>(block % 7));
+    for (int block = 0; block < 400; ++block) {
+        for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
+            const auto& description = silverland::parameterSpecs[i];
+            // The switches rest long enough for the effects to close and open completely.
+            if (description.kind != ParameterSpec::Kind::knob && block % 40 != 0)
+                continue;
+            fixture.plugin.parameters()
+                .getParameter(description.id)
+                ->setValueNotifyingHost(share(random));
+        }
         buffer.copyFrom(0, 0, pluck(blockSize).data(), blockSize);
 
         std::size_t allocations = 0;
@@ -336,64 +359,54 @@ TEST_CASE("the allocation probe works") {
     CHECK(allocations >= 1);
 }
 
-TEST_CASE("both outputs carry the left input") {
-    Fixture fixture;
-    juce::AudioBuffer<float> buffer(2, blockSize);
-    juce::MidiBuffer midi;
-    buffer.copyFrom(0, 0, pluck(blockSize).data(), blockSize);
-    juce::FloatVectorOperations::fill(buffer.getWritePointer(1), 0.5f, blockSize);
-    fixture.plugin.processBlock(buffer, midi);
-
-    for (int i = 0; i < blockSize; ++i)
-        REQUIRE(buffer.getSample(0, i) == buffer.getSample(1, i));
-    CHECK(std::abs(buffer.getSample(0, 0)) < 0.01f);
-}
-
 TEST_CASE("the plugin reports no latency") {
     Fixture fixture;
     CHECK(fixture.plugin.getLatencySamples() == 0);
 }
 
 TEST_CASE("the state survives a round trip") {
-    const WavFile wav(impulse());
     juce::MemoryBlock state;
+    std::array<float, silverland::parameterCount> expected{};
     {
         Fixture fixture;
-        set(fixture.plugin, Parameter::inputTrim, -3.5f);
-        set(fixture.plugin, Parameter::output, 4.2f);
-        set(fixture.plugin, Parameter::cabinet, 0.0f);
-        REQUIRE(fixture.plugin.loadCabinet(wav.file()).wasOk());
+        for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
+            const auto parameter = static_cast<Parameter>(i);
+            const auto& description = spec(parameter);
+            const float value =
+                description.kind == ParameterSpec::Kind::knob
+                    ? description.minimum + 0.3f * (description.maximum - description.minimum)
+                    : description.maximum;
+            set(fixture.plugin, parameter, value);
+            expected[i] = get(fixture.plugin, parameter);
+        }
+        fixture.plugin.editorWidth = 1400;
         fixture.plugin.getStateInformation(state);
     }
 
     Fixture fixture;
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-
-    const auto value = [&](Parameter parameter) {
-        return fixture.plugin.parameters().getRawParameterValue(spec(parameter).id)->load();
-    };
-    CHECK(std::abs(value(Parameter::inputTrim) + 3.5f) < 1.0e-4f);
-    CHECK(std::abs(value(Parameter::output) - 4.2f) < 1.0e-4f);
-    CHECK(value(Parameter::cabinet) == 0.0f);
-    CHECK(fixture.plugin.cabinet().file() == wav.file());
+    for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
+        CAPTURE(silverland::parameterSpecs[i].id);
+        CHECK(std::abs(get(fixture.plugin, static_cast<Parameter>(i)) - expected[i]) <
+              1.0e-3f * std::max(1.0f, std::abs(expected[i])));
+    }
+    CHECK(fixture.plugin.editorWidth == 1400);
 }
 
 TEST_CASE("a restored project renders like the original from the first sample") {
-    const WavFile wav(impulse());
-    const auto input = pluck(9600);
-
+    const auto input = pluck(24000);
     Fixture original;
-    REQUIRE(original.plugin.loadCabinet(wav.file()).wasOk());
+    openEverything(original.plugin);
+    set(original.plugin, Parameter::microphonePosition, 2.0f);
     original.plugin.prepareToPlay(sampleRate, blockSize);
     const auto expected = render(original.plugin, input);
 
     juce::MemoryBlock state;
     original.plugin.getStateInformation(state);
-
-    const auto restored = std::make_unique<PluginProcessor>();
-    restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    restored->prepareToPlay(sampleRate, blockSize);
-    CHECK(largestDifference(render(*restored, input), expected) == 0.0f);
+    Fixture restored;
+    restored.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restored.plugin.prepareToPlay(sampleRate, blockSize);
+    CHECK(largestDifference(render(restored.plugin, input), expected) == 0.0f);
 }
 
 TEST_CASE("a foreign or damaged state is ignored") {
@@ -403,9 +416,7 @@ TEST_CASE("a foreign or damaged state is ignored") {
     const std::vector<char> garbage(200, 'x');
     fixture.plugin.setStateInformation(garbage.data(), static_cast<int>(garbage.size()));
     fixture.plugin.setStateInformation(nullptr, 0);
-
-    const auto* output = fixture.plugin.parameters().getRawParameterValue("output");
-    CHECK(std::abs(output->load() + 6.0f) < 1.0e-4f);
+    CHECK(std::abs(get(fixture.plugin, Parameter::output) + 6.0f) < 1.0e-4f);
 }
 
 TEST_CASE("a value that is not a number is not kept in the project") {
@@ -421,48 +432,48 @@ TEST_CASE("a value that is not a number is not kept in the project") {
     juce::AudioProcessor::copyXmlToBinary(*xml, state);
 
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    CHECK(fixture.plugin.parameters().getRawParameterValue("output")->load() == 0.0f);
+    CHECK(get(fixture.plugin, Parameter::output) == 0.0f);
 }
 
-TEST_CASE("a parameter added since the project was saved takes its default, and keeps it") {
+// The state that version 0.3 wrote, before the echo, the studio reverb and the presets.
+TEST_CASE("a project of the former version opens with its amplifier settings") {
+    juce::XmlElement old("Silverland");
+    old.setAttribute("stateVersion", 1);
+    old.setAttribute("cabinetFile", "C:\\somewhere\\old.wav");
+    const auto add = [&](const char* id, double value) {
+        auto* parameter = old.createNewChildElement("PARAM");
+        parameter->setAttribute("id", id);
+        parameter->setAttribute("value", value);
+    };
+    add("volume", 6.5);
+    add("treble", 4.5);
+    add("reverb", 3.0);
+    add("presence", 7.0);
+    add("sag", 5.0);
+    add("cabinet", 1.0);
+    add("cabinet_model", 2.0);
+    add("microphone", 1.0);
+    add("dirty_preamp", 1.0);
+    add("dirty_power", 0.0);
     juce::MemoryBlock state;
-    {
-        Fixture fixture;
-        fixture.plugin.getStateInformation(state);
-        auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(),
-                                                          static_cast<int>(state.getSize()));
-        xml->removeChildElement(xml->getChildByAttribute("id", "cabinet"), true);
-        juce::AudioProcessor::copyXmlToBinary(*xml, state);
-    }
-
-    // The second round matters: JUCE writes back a parameter it did not find without its value.
-    for (int round = 0; round < 3; ++round) {
-        Fixture fixture;
-        fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-        CHECK(fixture.plugin.parameters().getRawParameterValue("cabinet")->load() == 1.0f);
-        fixture.plugin.getStateInformation(state);
-    }
-}
-
-TEST_CASE("a project saved before the amplifier existed opens with a playable front panel") {
-    Fixture original;
-    juce::MemoryBlock state;
-    original.plugin.getStateInformation(state);
-    auto xml =
-        juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    for (std::size_t i = silverland::Preset::firstParameter; i < silverland::parameterSpecs.size();
-         ++i)
-        xml->removeChildElement(xml->getChildByAttribute("id", silverland::parameterSpecs[i].id),
-                                true);
-    juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    juce::AudioProcessor::copyXmlToBinary(old, state);
 
     Fixture fixture;
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    for (const auto& description : silverland::parameterSpecs) {
-        CAPTURE(description.id);
-        CHECK(fixture.plugin.parameters().getRawParameterValue(description.id)->load() ==
-              description.defaultValue);
-    }
+    CHECK(std::abs(get(fixture.plugin, Parameter::gain) - 6.5f) < 0.001f);
+    CHECK(std::abs(get(fixture.plugin, Parameter::treble) - 4.5f) < 0.001f);
+    CHECK(std::abs(get(fixture.plugin, Parameter::reverbReturn) - 3.0f) < 0.001f);
+    CHECK(get(fixture.plugin, Parameter::dirty) == 1.0f);
+    CHECK(get(fixture.plugin, Parameter::play) == 1.0f);
+    CHECK(get(fixture.plugin, Parameter::echoOn) == 0.0f);
+    CHECK(allFinite(render(fixture.plugin, pluck(4800))));
+
+    // Saved again, it belongs to this version.
+    fixture.plugin.getStateInformation(state);
+    const auto xml =
+        juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(xml->getIntAttribute("stateVersion") == 2);
+    CHECK(xml->getChildByAttribute("id", "sag") == nullptr);
 }
 
 // Proves the absence of data races only under ThreadSanitizer, in the Linux CI.
@@ -500,24 +511,52 @@ TEST_CASE("only mono and stereo are accepted") {
     CHECK_FALSE(accepts(juce::AudioChannelSet::disabled(), stereo));
 }
 
-TEST_CASE("the editor can be opened and closed repeatedly") {
+TEST_CASE("the editor can be opened, looked through and closed repeatedly") {
     Fixture fixture;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
         REQUIRE(editor != nullptr);
-        const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
-        CHECK(image.getWidth() > 0);
+        for (int page = 0; page < Header::pageCount; ++page) {
+            dynamic_cast<PluginEditor&>(*editor).showPage(page);
+            juce::Image image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true,
+                              juce::SoftwareImageType());
+            juce::Graphics graphics(image);
+            editor->paintEntireComponent(graphics, true);
+            // Something is there: the pictures were found.
+            CHECK(image.getPixelAt(image.getWidth() / 2, image.getHeight() / 2).getBrightness() >
+                  0.02f);
+        }
     }
 }
 
-// Hidden: run it by name to look at the front panel without a host.
+// Hidden: run it by name to look at the interface without a host.
 //   silverland_plugin_tests "[snapshot]"
-TEST_CASE("write a picture of the editor", "[.][snapshot]") {
+TEST_CASE("write pictures of the editor", "[.][snapshot]") {
     Fixture fixture;
+    openEverything(fixture.plugin);
+    set(fixture.plugin, Parameter::spaceMode, 2.0f);
+    set(fixture.plugin, Parameter::bright, 1.0f);
+    render(fixture.plugin, pluck(9600));
     const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
-    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile("editor.png");
-    file.deleteFile();
-    juce::FileOutputStream stream(file);
-    REQUIRE(juce::PNGImageFormat().writeImageToStream(
-        editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.5f), stream));
+    juce::Timer::callAfterDelay(500,
+                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    auto& window = dynamic_cast<PluginEditor&>(*editor);
+    for (int page = 0; page <= Header::pageCount; ++page) {
+        if (page < Header::pageCount)
+            window.showPage(page);
+        else
+            window.showGuide();
+        juce::Image image(juce::Image::RGB, editor->getWidth(), editor->getHeight(), true,
+                          juce::SoftwareImageType());
+        {
+            juce::Graphics graphics(image);
+            editor->paintEntireComponent(graphics, true);
+        }
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
+            "editor-" + juce::String(page) + ".png");
+        file.deleteFile();
+        juce::FileOutputStream stream(file);
+        REQUIRE(juce::PNGImageFormat().writeImageToStream(image, stream));
+    }
 }

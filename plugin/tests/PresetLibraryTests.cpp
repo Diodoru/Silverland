@@ -1,0 +1,133 @@
+#include "TestSupport.h"
+#include "silverland/dsp/Presets.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <set>
+
+using namespace test;
+using silverland::Parameter;
+
+TEST_CASE("the plugin opens on its first sound, unmodified") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    CHECK(presets.currentIndex() == 0);
+    CHECK_FALSE(presets.isModified());
+    CHECK_FALSE(presets.canChangeCurrent());
+}
+
+TEST_CASE("every factory preset loads exactly, and leaves the input alone") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    set(fixture.plugin, Parameter::inputTrim, -4.0f);
+    std::set<juce::String> names;
+    for (int i = 0; i < static_cast<int>(presets.presets().size()); ++i) {
+        presets.load(i);
+        const auto preset = presets.presets()[static_cast<std::size_t>(i)];
+        CAPTURE(preset.name.toStdString());
+        CHECK(names.insert(preset.name).second);
+        CHECK(presets.currentName() == preset.name);
+        CHECK_FALSE(presets.isModified());
+        CHECK(std::abs(get(fixture.plugin, Parameter::inputTrim) + 4.0f) < 0.001f);
+        for (std::size_t p = 1; p < silverland::parameterCount; ++p) {
+            const auto parameter = static_cast<Parameter>(p);
+            CAPTURE(spec(parameter).id);
+            CHECK(std::abs(get(fixture.plugin, parameter) - preset.panel[parameter]) <
+                  0.001f * (spec(parameter).maximum - spec(parameter).minimum));
+        }
+    }
+}
+
+TEST_CASE("moving a control marks the sound as modified, putting it back unmarks it") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    const float gain = get(fixture.plugin, Parameter::gain);
+    set(fixture.plugin, Parameter::gain, gain + 1);
+    CHECK(presets.isModified());
+    set(fixture.plugin, Parameter::gain, gain);
+    CHECK_FALSE(presets.isModified());
+    set(fixture.plugin, Parameter::inputTrim, 5.0f);
+    CHECK_FALSE(presets.isModified());
+}
+
+TEST_CASE("the arrows go round the list") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    presets.step(-1);
+    CHECK(presets.currentIndex() == static_cast<int>(presets.presets().size()) - 1);
+    presets.step(1);
+    CHECK(presets.currentIndex() == 0);
+}
+
+TEST_CASE("a sound is saved, found again by another window, changed and removed") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    const auto factoryCount = presets.presets().size();
+    set(fixture.plugin, Parameter::treble, 8.5f);
+    CHECK(presets.save().failed()); // the current one belongs to the factory
+    REQUIRE(presets.saveAs(juce::String::fromUTF8("  Mon crunch d'été ")).wasOk());
+    CHECK(presets.currentName() == juce::String::fromUTF8("Mon crunch d'été"));
+    CHECK(presets.canChangeCurrent());
+    CHECK_FALSE(presets.isModified());
+    CHECK(presets.presets().size() == factoryCount + 1);
+
+    const auto other = std::make_unique<PluginProcessor>(fixture.presetFolder.folder());
+    other->presets().load(static_cast<int>(factoryCount));
+    CHECK(std::abs(get(*other, Parameter::treble) - 8.5f) < 0.001f);
+
+    set(fixture.plugin, Parameter::treble, 2.0f);
+    CHECK(presets.isModified());
+    REQUIRE(presets.save().wasOk());
+    presets.load(0);
+    presets.load(static_cast<int>(factoryCount));
+    CHECK(std::abs(get(fixture.plugin, Parameter::treble) - 2.0f) < 0.001f);
+
+    CHECK(presets.exists(juce::String::fromUTF8("Mon crunch d'été")));
+    CHECK(fixture.presetFolder.folder().getNumberOfChildFiles(juce::File::findFiles) == 1);
+}
+
+TEST_CASE("a name that no file can bear is made legal, an empty one is refused") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    CHECK(presets.saveAs("   ").failed());
+    CHECK(presets.saveAs("///").failed());
+    REQUIRE(presets.saveAs("a/b:c?").wasOk());
+    CHECK(presets.currentName() == "abc");
+}
+
+TEST_CASE("a damaged or foreign preset file is ignored") {
+    Fixture fixture;
+    const auto& folder = fixture.presetFolder.folder();
+    REQUIRE(folder.createDirectory().wasOk());
+    folder.getChildFile("garbage.xml").replaceWithText("not xml at all <<<");
+    folder.getChildFile("foreign.xml").replaceWithText("<Other><Value id='gain'/></Other>");
+    folder.getChildFile("extreme.xml")
+        .replaceWithText("<SilverlandPreset><Value id='volume' value='1e30'/>"
+                         "<Value id='master' value='nan'/><Value id='unknown' value='3'/>"
+                         "</SilverlandPreset>");
+    const auto other = std::make_unique<PluginProcessor>(folder);
+    const auto presets = other->presets().presets();
+    REQUIRE(presets.size() == silverland::factoryPresets().size() + 1);
+    CHECK(presets.back().name == "extreme");
+    CHECK(presets.back().panel[Parameter::gain] == 10.0f);
+    CHECK(std::isfinite(presets.back().panel[Parameter::master]));
+}
+
+TEST_CASE("a project remembers the name of its sound, even once the file is gone") {
+    juce::MemoryBlock state;
+    {
+        Fixture fixture;
+        set(fixture.plugin, Parameter::bass, 1.0f);
+        REQUIRE(fixture.plugin.presets().saveAs("Perdu").wasOk());
+        fixture.plugin.getStateInformation(state);
+    }
+    Fixture fixture;
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(fixture.plugin.presets().currentName() == "Perdu");
+    CHECK(fixture.plugin.presets().currentIndex() == -1);
+    CHECK_FALSE(fixture.plugin.presets().isModified());
+    CHECK_FALSE(fixture.plugin.presets().canChangeCurrent());
+    CHECK(std::abs(get(fixture.plugin, Parameter::bass) - 1.0f) < 0.001f);
+    fixture.plugin.presets().step(1); // and the arrows still work
+    CHECK(fixture.plugin.presets().currentIndex() >= 0);
+}
