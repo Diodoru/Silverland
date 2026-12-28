@@ -14,7 +14,7 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 | P1 | Tête d'ampli complète, application autonome | acceptée à l'écoute le 25/12/2026 |
 | P2 | Calibration à l'oreille | au fil des retours |
 | P3 | Reverb à ressorts | acceptée, simplifiée en P4 |
-| P4 | Ampli d'après le manuel, écho, reverb studio, presets, interface en images | à essayer |
+| P4 | Ampli d'après le manuel, écho, une seule reverb en rack, presets, interface en images | en réglage |
 | P5 | Pédales avant l'ampli, gate, accordeur | à venir |
 
 Le but, le son visé et la chaîne complète : [docs/brief.md](docs/brief.md).
