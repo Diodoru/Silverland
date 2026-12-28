@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <thread>
@@ -167,6 +168,7 @@ TEST_CASE("choosing another sound while playing lets go of the former one at onc
                                       std::min(1.0, (0.25 - time) / 0.02)); // no sudden stop
     }
     int tried = 0;
+    std::map<std::size_t, float> alone; // the peak of each second sound, played on its own
     for (std::size_t a = 0; a < factory.size(); ++a)
         for (std::size_t b = 0; b < factory.size(); ++b) {
             // The worst ones, from a sound that is turned down to one that is turned up: 36 sounds
@@ -187,8 +189,11 @@ TEST_CASE("choosing another sound while playing lets go of the former one at onc
             // And the new one plays. Not to the bit: its microphone is moved by the message thread,
             // which does not run here. From one edge of the speaker to the other, that is 5 dB.
             const auto played = render(fixture.plugin, chord);
-            fixture.plugin.prepareToPlay(sampleRate, blockSize);
-            CHECK(peak(played) > 0.4f * peak(render(fixture.plugin, chord)));
+            if (!alone.contains(b)) {
+                fixture.plugin.prepareToPlay(sampleRate, blockSize);
+                alone[b] = peak(render(fixture.plugin, chord));
+            }
+            CHECK(peak(played) > 0.4f * alone[b]);
         }
     CHECK(tried > 5);
 }

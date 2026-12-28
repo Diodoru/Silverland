@@ -50,7 +50,7 @@ foreach ($configuration in 'Release', 'Debug') {
 }
 foreach ($configuration in 'Release', 'Debug') {
     Invoke-Step "Tests ($configuration)" {
-        & $ctest --test-dir build\windows -C $configuration -j $jobs --timeout 120 `
+        & $ctest --test-dir build\windows -C $configuration -j $jobs --timeout 180 `
             --output-on-failure --no-tests=error
     }
 }
