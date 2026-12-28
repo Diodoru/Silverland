@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(Silverland VERSION 0.3.0 LANGUAGES C CXX)
+project(Silverland VERSION 0.4.0 LANGUAGES C CXX)
 
 option(SILVERLAND_BUILD_PLUGIN "Build the JUCE plugin and its tests" ON)
+option(SILVERLAND_BUILD_ART "Build the tool that renders the pictures of the interface" OFF)
 set(SILVERLAND_SANITIZER "" CACHE STRING
     "Sanitizer to build with: empty, address, undefined, thread or realtime")
 
@@ -24,4 +25,7 @@ add_subdirectory(lab)
 
 if(SILVERLAND_BUILD_PLUGIN)
     add_subdirectory(plugin)
+endif()
+if(SILVERLAND_BUILD_ART)
+    add_subdirectory(art)
 endif()
