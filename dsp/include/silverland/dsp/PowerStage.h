@@ -45,13 +45,8 @@ public:
     void prepare(double sampleRate) noexcept;
     void reset() noexcept SILVERLAND_NONBLOCKING;
 
-    /// `feedbackOhms` is the resistor from the loudspeaker back to the inverter: the larger, the
-    /// less feedback. `presenceOhms` is the resistor in series with the presence capacitor.
-    void configure(double feedbackOhms, double presenceOhms) noexcept SILVERLAND_NONBLOCKING;
-
-    /// Resistance of the power supply. At zero its voltage never moves; the larger, the more it
-    /// falls under a strong attack, and the longer it takes to come back.
-    void setSupplyResistance(double ohms) noexcept SILVERLAND_NONBLOCKING;
+    /// The resistor from the loudspeaker back to the inverter: the larger, the less feedback.
+    void setFeedbackResistor(double ohms) noexcept SILVERLAND_NONBLOCKING;
 
     /// Drives the inverter through `network`, itself driven by `source`. Returns the voltage at the
     /// loudspeaker.
@@ -73,7 +68,6 @@ public:
     /// Steps taken by the solver for the last sample.
     [[nodiscard]] int iterations() const noexcept { return m_iterations; }
     [[nodiscard]] double restingCurrent() const noexcept;
-    [[nodiscard]] double supply() const noexcept { return m_supply; }
 
     static constexpr int maximumIterations = 64;
 
@@ -81,8 +75,7 @@ private:
     struct Attempt {
         double error;
         double slope;
-        double current; // into the loudspeaker
-        double drawn;   // from the supply
+        double current;
         double risingPlate, risingGrid;
         double fallingPlate, fallingGrid;
     };
@@ -96,19 +89,8 @@ private:
     CurveTable m_drive;
 
     PassiveNetwork<3, 5> m_speaker;
-    PassiveNetwork<2, 1> m_feedback;
     double m_speakerMemory = 0.0;
-    double m_feedbackMemory = 0.0;
-
-    void updateSupply(double drawn) noexcept SILVERLAND_NONBLOCKING;
-
-    double m_supplyOhms = 0.0;
-    double m_supplyStep = 1.0;
-    double m_supply = 0.0;
-    // The screens follow the supply. Their voltage relative to rest, its inverse, and its effect on
-    // the current of the tubes.
-    double m_screenShare = 1.0;
-    double m_screenGain = 1.0;
+    double m_feedbackShare = 0.0;
 
     double m_sampleRate = 48000.0;
     double m_couplingStep = 0.0;

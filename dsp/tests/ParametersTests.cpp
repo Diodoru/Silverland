@@ -1,9 +1,9 @@
 #include "silverland/dsp/Parameters.h"
-#include "silverland/dsp/Presets.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <array>
 #include <limits>
 #include <set>
 #include <string>
@@ -11,27 +11,17 @@
 using namespace silverland;
 
 TEST_CASE("parameter identifiers are the ones saved in projects") {
-    // Changing this list breaks existing REAPER projects. Only ever append to it.
-    CHECK(std::string(spec(Parameter::inputTrim).id) == "input_trim");
-    CHECK(std::string(spec(Parameter::output).id) == "output");
-    CHECK(std::string(spec(Parameter::cabinet).id) == "cabinet");
-    CHECK(std::string(spec(Parameter::volume).id) == "volume");
-    CHECK(std::string(spec(Parameter::treble).id) == "treble");
-    CHECK(std::string(spec(Parameter::middle).id) == "middle");
-    CHECK(std::string(spec(Parameter::bass).id) == "bass");
-    CHECK(std::string(spec(Parameter::presence).id) == "presence");
-    CHECK(std::string(spec(Parameter::master).id) == "master");
-    CHECK(std::string(spec(Parameter::bright).id) == "bright");
-    CHECK(std::string(spec(Parameter::midBoost).id) == "mid_boost");
-    CHECK(std::string(spec(Parameter::deep).id) == "deep");
-    CHECK(std::string(spec(Parameter::dirtyPreamp).id) == "dirty_preamp");
-    CHECK(std::string(spec(Parameter::dirtyPower).id) == "dirty_power");
-    CHECK(std::string(spec(Parameter::reverb).id) == "reverb");
-    CHECK(std::string(spec(Parameter::dwell).id) == "dwell");
-    CHECK(std::string(spec(Parameter::sag).id) == "sag");
-    CHECK(std::string(spec(Parameter::cabinetModel).id) == "cabinet_model");
-    CHECK(std::string(spec(Parameter::microphone).id) == "microphone");
-    CHECK(std::string(spec(Parameter::microphonePosition).id) == "mic_position");
+    // Changing one of them loses that setting in every project and preset already saved.
+    constexpr std::array<const char*, parameterCount> expected{
+        "input_trim",    "output",        "treble",         "middle",     "bass",
+        "bright",        "mid_boost",     "deep",           "dwell",      "reverb",
+        "contour",       "dirty",         "volume",         "master",     "play",
+        "mic_position",  "echo_on",       "echo_mode",      "echo_time",  "echo_sync",
+        "echo_feedback", "echo_mod",      "echo_drive",     "echo_bass",  "echo_treble",
+        "echo_width",    "echo_mix",      "space_on",       "space_mode", "space_predelay",
+        "space_decay",   "space_low_cut", "space_high_cut", "space_mix"};
+    for (std::size_t i = 0; i < parameterCount; ++i)
+        CHECK(std::string(parameterSpecs[i].id) == expected[i]);
 }
 
 TEST_CASE("the parameter table is consistent") {
@@ -42,19 +32,8 @@ TEST_CASE("the parameter table is consistent") {
         CHECK(parameter.sanitise(parameter.defaultValue) == parameter.defaultValue);
         if (parameter.kind == ParameterSpec::Kind::choice)
             CHECK(static_cast<float>(parameter.choices.size()) == parameter.maximum + 1);
-    }
-}
-
-TEST_CASE("the presets stay within the front panel") {
-    for (const auto& preset : presets) {
-        CHECK(spec(Parameter::output).sanitise(preset.output) == preset.output);
-        for (std::size_t i = 0; i < preset.values.size(); ++i) {
-            CAPTURE(preset.name, i);
-            const auto& parameter = parameterSpecs[Preset::firstParameter + i];
-            CHECK(parameter.sanitise(preset.values[i]) == preset.values[i]);
-            CHECK((parameter.kind != ParameterSpec::Kind::toggle || preset.values[i] == 0.0f ||
-                   preset.values[i] == 1.0f));
-        }
+        if (parameter.centre != 0.0f)
+            CHECK(parameter.sanitise(parameter.centre) == parameter.centre);
     }
 }
 

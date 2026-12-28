@@ -4,21 +4,12 @@
 
 namespace silverland {
 
-enum class CabinetModel { open1x12, open2x12, open4x10, closed4x12 };
-enum class Microphone { dynamic, ribbon, condenser };
+/// Nothing is left of the sound of the cabinet after this time.
+inline constexpr double cabinetSeconds = 0.06;
 
-/// The built-in cabinet: which one, and how it is recorded.
-struct CabinetSettings {
-    CabinetModel model = CabinetModel::open1x12;
-    Microphone microphone = Microphone::dynamic;
-    /// From 0, in front of the centre of the cone, to 10, at its edge.
-    float position = 5.0f;
-
-    [[nodiscard]] bool operator==(const CabinetSettings&) const = default;
-};
-
-/// Cabinets made of filters and not of recordings: playable without any file, and free of anyone's
-/// rights. Not for the audio thread.
-[[nodiscard]] ImpulseResponse makeCabinet(const CabinetSettings& settings = {});
+/// The cabinet: one open-back 12-inch speaker, made of filters and not of a recording, so free of
+/// anyone's rights. The microphone goes from 0, in front of the centre of the cone, to 10, at its
+/// edge. Not for the audio thread.
+[[nodiscard]] ImpulseResponse makeCabinet(float microphonePosition = 5.0f);
 
 } // namespace silverland

@@ -11,10 +11,6 @@ namespace silverland {
 
 namespace {
 
-constexpr double lowestSampleRate = 8000.0;
-constexpr double highestSampleRate = 384000.0;
-constexpr double cutFadeSeconds = 0.01;
-
 double gainAt(const std::vector<float>& samples, double radiansPerSample) {
     const std::complex<double> rotation = std::polar(1.0, -radiansPerSample);
     std::complex<double> phase = 1.0;
@@ -38,16 +34,6 @@ double sinc(double x) {
     return std::abs(angle) < 1.0e-9 ? 1.0 : std::sin(angle) / angle;
 }
 
-void cutTo(std::vector<float>& samples, std::size_t length, std::size_t fadeLength) {
-    if (samples.size() <= length)
-        return;
-
-    samples.resize(length);
-    fadeLength = std::min(fadeLength, length);
-    for (std::size_t i = 0; i < fadeLength; ++i)
-        samples[length - 1 - i] *= static_cast<float>(i) / static_cast<float>(fadeLength);
-}
-
 } // namespace
 
 double averageGain(const ImpulseResponse& response, double lowest, double highest) {
@@ -60,30 +46,6 @@ double averageGain(const ImpulseResponse& response, double lowest, double highes
         sum += gain * gain;
     }
     return std::sqrt(sum / count);
-}
-
-ImpulseResponseError conditionImpulseResponse(ImpulseResponse& response) {
-    if (!(response.sampleRate >= lowestSampleRate && response.sampleRate <= highestSampleRate))
-        return ImpulseResponseError::badSampleRate;
-    if (response.samples.empty())
-        return ImpulseResponseError::empty;
-    if (!std::ranges::all_of(response.samples, [](float sample) { return std::isfinite(sample); }))
-        return ImpulseResponseError::notFinite;
-
-    ImpulseResponse result = response;
-    cutTo(result.samples,
-          static_cast<std::size_t>(maximumImpulseResponseSeconds * response.sampleRate),
-          static_cast<std::size_t>(cutFadeSeconds * response.sampleRate));
-
-    // What a guitar speaker reproduces.
-    const double gain = averageGain(result, 80.0, 5000.0);
-    if (gain < 1.0e-6)
-        return ImpulseResponseError::silent;
-    for (float& sample : result.samples)
-        sample = static_cast<float>(static_cast<double>(sample) / gain);
-
-    response = std::move(result);
-    return ImpulseResponseError::none;
 }
 
 ImpulseResponse resampled(const ImpulseResponse& response, double sampleRate) {

@@ -8,7 +8,6 @@
 
 #include <cmath>
 #include <complex>
-#include <limits>
 #include <numbers>
 
 using namespace silverland;
@@ -45,39 +44,7 @@ TEST_CASE("resampling to the same rate changes nothing") {
     CHECK(resampled(cabinet, cabinet.sampleRate).samples == cabinet.samples);
 }
 
-TEST_CASE("cabinets are brought to an average gain of 0 dB, whatever the level of the file") {
-    auto response = makeCabinet();
-    for (float& sample : response.samples)
-        sample *= 0.01f;
-    REQUIRE(conditionImpulseResponse(response) == ImpulseResponseError::none);
-
-    double sum = 0.0;
-    int count = 0;
-    for (double frequency = 80.0; frequency <= 5000.0; frequency *= 1.05, ++count)
-        sum += std::pow(10.0, decibelsAt(response, frequency) / 10);
-    CHECK_THAT(10 * std::log10(sum / count), WithinAbs(0.0, 0.1));
-}
-
-TEST_CASE("a long response is cut and faded out") {
-    ImpulseResponse response{std::vector<float>(480000, 0.1f), 48000.0};
-    REQUIRE(conditionImpulseResponse(response) == ImpulseResponseError::none);
-    CHECK(response.samples.size() == 24000);
-    CHECK(response.samples.back() == 0.0f);
-}
-
-TEST_CASE("an unusable response is refused and left untouched") {
-    const float notANumber = std::numeric_limits<float>::quiet_NaN();
-
-    ImpulseResponse empty{{}, 48000.0};
-    CHECK(conditionImpulseResponse(empty) == ImpulseResponseError::empty);
-
-    ImpulseResponse silent{std::vector<float>(100, 0.0f), 48000.0};
-    CHECK(conditionImpulseResponse(silent) == ImpulseResponseError::silent);
-
-    ImpulseResponse broken{{1.0f, notANumber}, 48000.0};
-    CHECK(conditionImpulseResponse(broken) == ImpulseResponseError::notFinite);
-    CHECK(broken.samples.size() == 2);
-
-    ImpulseResponse noRate{{1.0f}, 0.0};
-    CHECK(conditionImpulseResponse(noRate) == ImpulseResponseError::badSampleRate);
+TEST_CASE("the average gain is that of the response") {
+    ImpulseResponse half{{0.5f}, 48000.0};
+    CHECK_THAT(averageGain(half, 80.0, 5000.0), WithinAbs(0.5, 1.0e-9));
 }

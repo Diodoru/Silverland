@@ -12,22 +12,21 @@
 
 namespace silverland {
 
-/// The front panel. Knobs go from 0 to 10, as printed on it.
+/// The front panel, in the order of the Dirty Wonderland. Knobs go from 0 to 10.
 struct AmplifierControls {
-    float volume = 6.0f;
     float treble = 5.0f;
     float middle = 5.0f;
     float bass = 5.0f;
-    float presence = 3.0f;
-    float master = 8.0f;
     bool bright = false;
-    bool midBoost = false;
+    bool mid = false;
     bool deep = false;
-    bool dirtyPreamp = false;
-    bool dirtyPower = false;
-    float reverb = 0.0f;
-    float dwell = 5.0f;
-    float sag = 0.0f;
+    float reverbSend = 5.0f;
+    float reverbReturn = 0.0f;
+    float contour = 5.0f; // flat half way, darker below, brighter above
+    bool dirty = false;   // both switches of the back of the amplifier
+    float gain = 5.0f;
+    float master = 8.0f;
+    bool play = true; // off: standby
 };
 
 /// The whole amplifier head, from the guitar jack to the loudspeaker terminals
@@ -68,11 +67,10 @@ public:
 private:
     /// Position of every control, from 0 to 1.
     struct Positions {
-        double volume, treble, middle, bass, presence, master;
-        double bright, midBoost, deep, dirtyPreamp, dirtyPower;
-        double reverb, dwell, sag;
+        double treble, middle, bass, bright, mid, deep;
+        double reverbSend, reverbReturn, contour, dirty, gain, master, play;
     };
-    static constexpr std::size_t controlCount = 14;
+    static constexpr std::size_t controlCount = 13;
     static_assert(sizeof(Positions) == controlCount * sizeof(double));
 
     void moveControls() noexcept SILVERLAND_NONBLOCKING;
@@ -90,13 +88,13 @@ private:
     TriodeStage m_second;
     PassiveNetwork<3, 3> m_mixer;
     TriodeStage m_third;
-    PassiveNetwork<5, 3> m_masterNetwork;
+    PassiveNetwork<8, 6> m_masterNetwork;
     PowerStage m_power;
 
     // The reverb runs at the rate of the host: nothing above 4 kHz ever comes out of the springs.
     SpringTank m_tank;
-    double m_dwellGain = 0.0;
-    double m_reverbGain = 0.0;
+    double m_sendGain = 0.0;
+    double m_returnGain = 0.0;
     bool m_reverbIsOn = false;
     double m_sendCoefficient = 0.0;
     double m_sendLows = 0.0;
@@ -111,6 +109,7 @@ private:
     std::array<double, controlCount> m_targets{};
     std::array<double, controlCount> m_positions{};
     double m_controlCoefficient = 1.0;
+    double m_playGain = 1.0;
     int m_samplesToNextControl = 0;
 
     Nodes m_nodes{};

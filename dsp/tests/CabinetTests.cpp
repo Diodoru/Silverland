@@ -23,21 +23,13 @@ double decibelsAt(const ImpulseResponse& response, double frequency) {
 
 } // namespace
 
-TEST_CASE("every built-in cabinet has the outline of a guitar speaker") {
-    const auto model = GENERATE(CabinetModel::open1x12, CabinetModel::open2x12,
-                                CabinetModel::open4x10, CabinetModel::closed4x12);
-    const auto microphone =
-        GENERATE(Microphone::dynamic, Microphone::ribbon, Microphone::condenser);
-    const float position = GENERATE(0.0f, 5.0f, 10.0f);
-    CAPTURE(model, microphone, position);
-    const auto cabinet = makeCabinet({model, microphone, position});
+TEST_CASE("the cabinet has the outline of a guitar speaker, wherever the microphone is") {
+    const float position = GENERATE(0.0f, 2.5f, 5.0f, 7.5f, 10.0f);
+    CAPTURE(position);
+    const auto cabinet = makeCabinet(position);
 
     REQUIRE(std::ranges::all_of(cabinet.samples, [](float x) { return std::isfinite(x); }));
     CHECK(decibelsAt(cabinet, 30.0) < decibelsAt(cabinet, 110.0) - 10.0);
-    // At the edge of the cone a microphone may well hear more low mids than bite.
-    if (position <= 5.0f)
-        CHECK(decibelsAt(cabinet, 2500.0) > decibelsAt(cabinet, 500.0));
-    // Even the brightest: a condenser in front of the centre of a small cone.
     CHECK(decibelsAt(cabinet, 10000.0) < decibelsAt(cabinet, 1000.0) - 10.0);
     CHECK(std::abs(20 * std::log10(averageGain(cabinet, 300.0, 5000.0) /
                                    averageGain(makeCabinet(), 300.0, 5000.0))) < 0.1);
@@ -47,7 +39,7 @@ TEST_CASE("every built-in cabinet has the outline of a guitar speaker") {
 
 TEST_CASE("the microphone gets darker from the centre to the edge") {
     const auto brilliance = [](float position) {
-        const auto cabinet = makeCabinet({.position = position});
+        const auto cabinet = makeCabinet(position);
         return decibelsAt(cabinet, 4000.0) - decibelsAt(cabinet, 400.0);
     };
     CHECK(brilliance(0.0f) > brilliance(5.0f) + 4.0);

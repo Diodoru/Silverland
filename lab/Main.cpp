@@ -1,9 +1,10 @@
 // Renders and measures the amplifier. Every command takes the front panel as key=value pairs:
-//   silverland_lab levels volume=5 master=10
+//   silverland_lab levels gain=5 master=10
 #include "WavFile.h"
 
 #include "silverland/dsp/Amplifier.h"
 #include "silverland/dsp/Cabinet.h"
+#include "silverland/dsp/Presets.h"
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <exception>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -36,28 +38,31 @@ float number(const Settings& settings, const char* key, float fallback) {
 AmplifierControls controlsFrom(const Settings& settings) {
     const AmplifierControls defaults;
     const auto toggle = [&](const char* key) { return number(settings, key, 0.0f) != 0.0f; };
-    return {number(settings, "volume", defaults.volume),
-            number(settings, "treble", defaults.treble),
-            number(settings, "middle", defaults.middle),
-            number(settings, "bass", defaults.bass),
-            number(settings, "presence", defaults.presence),
-            number(settings, "master", defaults.master),
-            toggle("bright"),
-            toggle("mid"),
-            toggle("deep"),
-            toggle("dirtypre"),
-            toggle("dirtypower"),
-            number(settings, "reverb", defaults.reverb),
-            number(settings, "dwell", defaults.dwell),
-            number(settings, "sag", defaults.sag)};
+    return {.treble = number(settings, "treble", defaults.treble),
+            .middle = number(settings, "middle", defaults.middle),
+            .bass = number(settings, "bass", defaults.bass),
+            .bright = toggle("bright"),
+            .mid = toggle("mid"),
+            .deep = toggle("deep"),
+            .reverbSend = number(settings, "send", defaults.reverbSend),
+            .reverbReturn = number(settings, "return", defaults.reverbReturn),
+            .contour = number(settings, "contour", defaults.contour),
+            .dirty = toggle("dirty"),
+            .gain = number(settings, "gain", defaults.gain),
+            .master = number(settings, "master", defaults.master)};
 }
 
-silverland::CabinetSettings cabinetFrom(const Settings& settings) {
-    return {static_cast<silverland::CabinetModel>(
-                std::clamp(static_cast<int>(number(settings, "model", 0.0f)), 0, 3)),
-            static_cast<silverland::Microphone>(
-                std::clamp(static_cast<int>(number(settings, "microphone", 0.0f)), 0, 2)),
-            number(settings, "position", 5.0f)};
+std::vector<float> through(const silverland::ImpulseResponse& cabinet,
+                           const std::vector<float>& samples) {
+    std::vector<float> result(samples.size());
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const std::size_t length = std::min(i + 1, cabinet.samples.size());
+        float sum = 0.0f;
+        for (std::size_t j = 0; j < length; ++j)
+            sum += cabinet.samples[j] * samples[i - j];
+        result[i] = sum;
+    }
+    return result;
 }
 
 double decibels(double ratio) {
@@ -150,17 +155,17 @@ void printDrive(Amplifier& amplifier, double frequency) {
     }
 }
 
-/// Where the amplifier is clean and where it breaks up, over the whole course of the volume.
+/// Where the amplifier is clean and where it breaks up, over the whole course of the gain.
 void printMap(Amplifier& amplifier, AmplifierControls controls, double frequency) {
     constexpr std::array millivolts{20.0, 50.0, 100.0, 200.0, 400.0, 800.0};
-    std::printf("Distortion in %% and loudspeaker V rms at %.0f Hz\n  volume", frequency);
+    std::printf("Distortion in %% and loudspeaker V rms at %.0f Hz\n    gain", frequency);
     for (const double level : millivolts)
         std::printf(" | %5.0f mV peak", level);
     std::puts("");
-    for (int volume = 1; volume <= 10; ++volume) {
-        controls.volume = static_cast<float>(volume);
+    for (int gain = 1; gain <= 10; ++gain) {
+        controls.gain = static_cast<float>(gain);
         amplifier.setControls(controls);
-        std::printf("  %6d", volume);
+        std::printf("  %6d", gain);
         for (const double level : millivolts) {
             const Tone tone(amplifier, frequency, level / 1000);
             std::printf(" | %5.1f %% %4.1f", 100 * tone.distortion(), tone.nodeRms[7]);
@@ -213,7 +218,7 @@ void printReverb(AmplifierControls controls) {
         input[i] = 2.0e-4f * (static_cast<float>(random()) / 1073741823.5f - 1.0f);
 
     const auto play = [&](float reverb) {
-        controls.reverb = reverb;
+        controls.reverbReturn = reverb;
         Amplifier amplifier;
         amplifier.setControls(controls);
         amplifier.reset();
@@ -290,7 +295,7 @@ void printSpeed(Amplifier& amplifier, AmplifierControls controls, bool isMoving)
         }
         const auto start = std::chrono::steady_clock::now();
         if (isMoving) {
-            controls.volume = block % 100 < 50 ? 4.0f : 7.0f;
+            controls.gain = block % 100 < 50 ? 4.0f : 7.0f;
             amplifier.setControls(controls);
         }
         amplifier.process(samples);
@@ -309,7 +314,7 @@ void printSpeed(Amplifier& amplifier, AmplifierControls controls, bool isMoving)
 }
 
 void printCabinet(const Settings& settings) {
-    const auto cabinet = silverland::makeCabinet(cabinetFrom(settings));
+    const auto cabinet = silverland::makeCabinet(number(settings, "position", 5.0f));
     std::puts("Built-in cabinet, dB");
     for (double frequency = 50.0; frequency < 13000.0; frequency *= std::pow(2.0, 1.0 / 3)) {
         std::complex<double> sum;
@@ -361,6 +366,46 @@ void printSpectrum(const Settings& settings) {
     std::puts("");
 }
 
+/// Plays every factory preset on a guitar take, to bring them to the same loudness.
+void printPresets(const Settings& settings) {
+    const auto take = readWav(settings.at("in"));
+    for (const auto& preset : silverland::factoryPresets()) {
+        const silverland::Panel panel = preset.panel();
+        Amplifier amplifier;
+        amplifier.setControls(panel.amplifier());
+        amplifier.prepare(take.sampleRate);
+        auto left = take.samples;
+        amplifier.process(left);
+        left = through(silverland::resampled(silverland::makeCabinet(
+                                                 panel[silverland::Parameter::microphonePosition]),
+                                             take.sampleRate),
+                       left);
+        auto right = left;
+        const auto echo = std::make_unique<silverland::TapeEcho>();
+        echo->setControls(panel.echo(0.0));
+        echo->prepare(take.sampleRate);
+        echo->process(left, right);
+        const auto reverb = std::make_unique<silverland::StudioReverb>();
+        reverb->setControls(panel.reverb());
+        reverb->prepare(take.sampleRate);
+        reverb->process(left, right);
+
+        const auto gain =
+            static_cast<double>(silverland::decibelsToGain(panel[silverland::Parameter::output]));
+        double peak = 0.0;
+        double energy = 0.0;
+        for (const auto* side : {&left, &right})
+            for (const float sample : *side) {
+                const double value = gain * static_cast<double>(sample);
+                peak = std::max(peak, std::abs(value));
+                energy += value * value;
+            }
+        std::printf("  %-8s %-24s peak %6.1f dBFS, rms %6.1f dBFS\n", preset.category, preset.name,
+                    decibels(peak),
+                    10 * std::log10(energy / (2 * static_cast<double>(left.size()))));
+    }
+}
+
 void render(Amplifier& amplifier, const Settings& settings) {
     auto audio = readWav(settings.at("in"));
     amplifier.prepare(audio.sampleRate);
@@ -372,27 +417,10 @@ void render(Amplifier& amplifier, const Settings& settings) {
     amplifier.process(audio.samples);
 
     if (number(settings, "cabinet", 1.0f) != 0.0f) {
-        silverland::ImpulseResponse cabinet;
-        if (const auto file = settings.find("ir"); file != settings.end()) {
-            const auto response = readWav(file->second);
-            cabinet = {response.samples, response.sampleRate};
-            if (silverland::conditionImpulseResponse(cabinet) !=
-                silverland::ImpulseResponseError::none)
-                throw std::runtime_error("unusable impulse response");
-        } else {
-            cabinet = silverland::makeCabinet(cabinetFrom(settings));
-        }
-        cabinet = silverland::resampled(cabinet, audio.sampleRate);
+        const auto cabinet = silverland::resampled(
+            silverland::makeCabinet(number(settings, "position", 5.0f)), audio.sampleRate);
 
-        std::vector<float> wet(audio.samples.size());
-        for (std::size_t i = 0; i < wet.size(); ++i) {
-            const std::size_t length = std::min(i + 1, cabinet.samples.size());
-            float sum = 0.0f;
-            for (std::size_t j = 0; j < length; ++j)
-                sum += cabinet.samples[j] * audio.samples[i - j];
-            wet[i] = sum;
-        }
-        audio.samples = std::move(wet);
+        audio.samples = through(cabinet, audio.samples);
     }
     writeWav(settings.at("out"), audio);
 }
@@ -429,6 +457,8 @@ int main(int argc, char** argv) {
             printAliasing(amplifier);
         } else if (command == "reverb") {
             printReverb(controlsFrom(settings));
+        } else if (command == "presets" && settings.contains("in")) {
+            printPresets(settings);
         } else if (command == "cabinet") {
             printCabinet(settings);
         } else if (command == "spectrum" && settings.contains("in")) {
@@ -442,13 +472,12 @@ int main(int argc, char** argv) {
                       "  levels | response | drive [frequency=] | map [frequency=] | aliasing | "
                       "speed [moving=1] | cabinet\n"
                       "  reverb\n"
+                      "  presets in=di.wav\n"
                       "  spectrum in=file.wav [from=seconds] [to=seconds]\n"
-                      "  render in=di.wav out=amp.wav [trim=dB] [cabinet=0] [ir=file.wav]\n"
-                      "Front panel, 0 to 10: volume treble middle bass presence master reverb "
-                      "dwell sag\n"
-                      "Switches, 0 or 1: bright mid deep dirtypre dirtypower\n"
-                      "Cabinet: model=0..3 (1x12, 2x12, 4x10, 4x12) microphone=0..2 (dynamic, "
-                      "ribbon, condenser) position=0..10");
+                      "  render in=di.wav out=amp.wav [trim=dB] [cabinet=0]\n"
+                      "Front panel, 0 to 10: treble middle bass send return contour gain master\n"
+                      "Switches, 0 or 1: bright mid deep dirty\n"
+                      "Microphone, 0 to 10: position");
             return 1;
         }
         return 0;

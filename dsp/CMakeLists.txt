@@ -2,12 +2,17 @@ set(sources
     src/Amplifier.cpp
     src/Cabinet.cpp
     src/CurveTable.cpp
+    src/DelayLine.cpp
     src/FaultGuard.cpp
     src/ImpulseResponse.cpp
     src/Oversampler.cpp
+    src/Panel.cpp
     src/PowerStage.cpp
+    src/Presets.cpp
     src/SmoothedGain.cpp
     src/SpringTank.cpp
+    src/StudioReverb.cpp
+    src/TapeEcho.cpp
     src/TriodeStage.cpp
     src/Tubes.cpp)
 
@@ -16,9 +21,11 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/Amplifier.h
     include/silverland/dsp/Cabinet.h
     include/silverland/dsp/CurveTable.h
+    include/silverland/dsp/DelayLine.h
     include/silverland/dsp/FaultGuard.h
     include/silverland/dsp/ImpulseResponse.h
     include/silverland/dsp/Oversampler.h
+    include/silverland/dsp/Panel.h
     include/silverland/dsp/Parameters.h
     include/silverland/dsp/PassiveNetwork.h
     include/silverland/dsp/PowerStage.h
@@ -27,6 +34,8 @@ add_library(silverland_dsp STATIC
     include/silverland/dsp/RootFinding.h
     include/silverland/dsp/SmoothedGain.h
     include/silverland/dsp/SpringTank.h
+    include/silverland/dsp/StudioReverb.h
+    include/silverland/dsp/TapeEcho.h
     include/silverland/dsp/TriodeStage.h
     include/silverland/dsp/Tubes.h)
 target_include_directories(silverland_dsp PUBLIC include)
@@ -38,11 +47,14 @@ set(test_sources
     tests/FaultGuardTests.cpp
     tests/ImpulseResponseTests.cpp
     tests/OversamplerTests.cpp
+    tests/PanelTests.cpp
     tests/ParametersTests.cpp
     tests/PassiveNetworkTests.cpp
     tests/PowerStageTests.cpp
     tests/SmoothedGainTests.cpp
     tests/SpringTankTests.cpp
+    tests/StudioReverbTests.cpp
+    tests/TapeEchoTests.cpp
     tests/TubesTests.cpp)
 
 add_executable(silverland_dsp_tests ${test_sources})

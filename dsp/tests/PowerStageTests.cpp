@@ -110,17 +110,16 @@ TEST_CASE("no direct current reaches the loudspeaker, even when clipping unevenl
     CHECK(std::abs(mean(play(stage, 30.0, 200.0, 0.6))) < 0.2);
 }
 
-TEST_CASE("feedback lowers the gain, and presence gives some back in the highs") {
-    const auto gain = [](double feedbackOhms, double presenceOhms, double frequency) {
+TEST_CASE("feedback lowers the gain and damps the resonance of the loudspeaker") {
+    const auto gain = [](double feedbackOhms, double frequency) {
         PowerStage stage;
         stage.prepare(rate);
-        stage.configure(feedbackOhms, presenceOhms);
+        stage.setFeedbackResistor(feedbackOhms);
         return 20 * std::log10(rms(play(stage, 0.05, frequency, 0.3)));
     };
-    const double withFeedback = gain(820.0, 3000.0, 1000.0);
-    CHECK(gain(1.0e6, 3000.0, 1000.0) > withFeedback + 3.0);
-    CHECK(gain(820.0, 10.0, 5000.0) > gain(820.0, 3000.0, 5000.0) + 3.0);
-    CHECK_THAT(gain(820.0, 10.0, 100.0), WithinAbs(gain(820.0, 3000.0, 100.0), 1.5));
+    CHECK(gain(1.0e6, 1000.0) > gain(820.0, 1000.0) + 3.0);
+    const double damped = gain(820.0, 90.0) - gain(820.0, 400.0);
+    CHECK(gain(1.0e6, 90.0) - gain(1.0e6, 400.0) > damped + 3.0);
 }
 
 TEST_CASE("the output tubes shift their bias when pushed hard, and recover") {
@@ -134,42 +133,11 @@ TEST_CASE("the output tubes shift their bias when pushed hard, and recover") {
     CHECK(std::abs(stage.biasShift()) < 0.1);
 }
 
-TEST_CASE("a soft supply lets the attack through, gives way, then comes back") {
-    const auto levels = [](double ohms) {
-        PowerStage stage;
-        stage.prepare(rate);
-        stage.setSupplyResistance(ohms);
-        const auto loud = play(stage, 6.0, 400.0, 0.4);
-        const double lowest = stage.supply();
-        play(stage, 0.0, 400.0, 0.5);
-        const auto rmsOver = [&](double from, double to) {
-            double sum = 0.0;
-            const auto first = static_cast<std::size_t>(from * rate);
-            const auto last = static_cast<std::size_t>(to * rate);
-            for (std::size_t i = first; i < last; ++i)
-                sum += loud[i] * loud[i];
-            return 10 * std::log10(sum / static_cast<double>(last - first));
-        };
-        struct {
-            double attack, later, lowest, restored;
-        } const result{rmsOver(0.0, 0.01), rmsOver(0.3, 0.4), lowest, stage.supply()};
-        return result;
-    };
-    const auto firm = levels(0.0);
-    const auto soft = levels(750.0);
-    CHECK(firm.lowest == firm.restored);
-    CHECK_THAT(soft.attack, WithinAbs(firm.attack, 1.0));
-    CHECK(soft.later < firm.later - 1.5);
-    CHECK(soft.lowest < firm.lowest - 30.0);
-    CHECK_THAT(soft.restored, WithinAbs(firm.restored, 1.0));
-}
-
 TEST_CASE("the solver always arrives, however violent the signal") {
     PowerStage stage;
     stage.prepare(
         GENERATE(88200.0, rate)); // the lower rate, for a host at 22 kHz, is the harder one
-    stage.configure(GENERATE(820.0, 4700.0), GENERATE(10.0, 3000.0));
-    stage.setSupplyResistance(GENERATE(0.0, 1500.0));
+    stage.setFeedbackResistor(GENERATE(820.0, 4700.0));
     auto network = jack();
     int most = 0;
     double volts = 1.0;

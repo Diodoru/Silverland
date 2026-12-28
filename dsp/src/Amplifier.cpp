@@ -103,12 +103,20 @@ void Amplifier::setControls(const AmplifierControls& controls) noexcept SILVERLA
         return std::clamp(static_cast<double>(value) / 10, 0.0, 1.0);
     };
     const auto toggle = [](bool isOn) { return isOn ? 1.0 : 0.0; };
-    m_targets = std::bit_cast<decltype(m_targets)>(
-        Positions{knob(controls.volume), knob(controls.treble), knob(controls.middle),
-                  knob(controls.bass), knob(controls.presence), knob(controls.master),
-                  toggle(controls.bright), toggle(controls.midBoost), toggle(controls.deep),
-                  toggle(controls.dirtyPreamp), toggle(controls.dirtyPower), knob(controls.reverb),
-                  knob(controls.dwell), knob(controls.sag)});
+    m_targets =
+        std::bit_cast<decltype(m_targets)>(Positions{.treble = knob(controls.treble),
+                                                     .middle = knob(controls.middle),
+                                                     .bass = knob(controls.bass),
+                                                     .bright = toggle(controls.bright),
+                                                     .mid = toggle(controls.mid),
+                                                     .deep = toggle(controls.deep),
+                                                     .reverbSend = knob(controls.reverbSend),
+                                                     .reverbReturn = knob(controls.reverbReturn),
+                                                     .contour = knob(controls.contour),
+                                                     .dirty = toggle(controls.dirty),
+                                                     .gain = knob(controls.gain),
+                                                     .master = knob(controls.master),
+                                                     .play = toggle(controls.play)});
 }
 
 void Amplifier::moveControls() noexcept SILVERLAND_NONBLOCKING {
@@ -136,7 +144,7 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         m_input.finish(0);
     }
     {
-        // Tone stack, volume and second grid: one network, because each loads the others.
+        // Tone stack, gain and second grid: one network, because each loads the others.
         using Stack = decltype(m_toneStack);
         enum : Stack::Node {
             plate,
@@ -150,7 +158,7 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         };
         const double treble = audioTaper(position.treble, 0.2);
         const double bass = audioTaper(position.bass, 0.15);
-        const double volume = audioTaper(position.volume, 0.25);
+        const double gain = audioTaper(position.gain, 0.25);
 
         m_toneStack.begin(m_sampleRate);
         m_toneStack.source(plate, m_first.outputOhms());
@@ -162,10 +170,9 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         m_toneStack.resistor(trebleWiper, bassTop, track(treble, 250.0e3));
         m_toneStack.resistor(bassTop, midTop, track(bass, 250.0e3));
         m_toneStack.resistor(midTop, Stack::ground,
-                             track(position.middle, 10.0e3) +
-                                 switched(1.0, 12.0e3, position.midBoost));
-        m_toneStack.resistor(trebleWiper, grid, track(1 - volume, 1.0e6));
-        m_toneStack.resistor(grid, Stack::ground, track(volume, 1.0e6));
+                             track(position.middle, 10.0e3) + switched(1.0, 12.0e3, position.mid));
+        m_toneStack.resistor(trebleWiper, grid, track(1 - gain, 1.0e6));
+        m_toneStack.resistor(grid, Stack::ground, track(gain, 1.0e6));
         m_toneStack.capacitor(trebleWiper, brightEnd, 120.0e-12);
         m_toneStack.resistor(brightEnd, grid, switched(100.0e6, 1.0, position.bright));
         m_toneStack.capacitor(grid, Stack::ground, 100.0e-12);
@@ -179,7 +186,7 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         m_mixer.begin(m_sampleRate);
         m_mixer.source(plate, m_second.outputOhms());
         m_mixer.capacitor(plate, coupled, 0.02e-6);
-        m_mixer.resistor(coupled, grid, switched(3.3e6, 680.0e3, position.dirtyPreamp));
+        m_mixer.resistor(coupled, grid, switched(3.3e6, 680.0e3, position.dirty));
         m_mixer.capacitor(coupled, grid, 10.0e-12);
         m_mixer.resistor(grid, Mixer::ground, 220.0e3);
         m_mixer.resistor(grid, Mixer::ground, 470.0e3);
@@ -187,39 +194,50 @@ void Amplifier::configure() noexcept SILVERLAND_NONBLOCKING {
         m_mixer.finish(grid);
     }
     {
-        // The two channel resistors of the AB763, the master, and the input of the inverter, whose
-        // small capacitor keeps the lows firm: 500 pF, as in the heads of the series. The switch
-        // adds a larger one next to it.
+        // The two channel resistors of the AB763, the contour, the master, and the input of the
+        // inverter, whose small capacitor keeps the lows firm: 500 pF, as in the heads of the
+        // series.
         using Master = decltype(m_masterNetwork);
-        enum : Master::Node { plate, mixed, wiper, deepEnd, grid };
+        enum : Master::Node { plate, mixed, cutEnd, darkEnd, top, wiper, deepEnd, grid };
         const double master = audioTaper(position.master, 0.2);
+        const double darker = std::max(1 - 2 * position.contour, 0.0);
+        const double brighter = std::max(2 * position.contour - 1, 0.0);
+
         m_masterNetwork.begin(m_sampleRate);
         m_masterNetwork.source(plate, m_third.outputOhms());
         m_masterNetwork.resistor(plate, mixed, 220.0e3);
         m_masterNetwork.resistor(mixed, Master::ground, 220.0e3);
-        m_masterNetwork.resistor(mixed, wiper, track(1 - master, 1.0e6));
+        // Contour: to the left the highs leak to the ground, to the right the lows are held back.
+        m_masterNetwork.resistor(mixed, cutEnd,
+                                 std::min(15.0e3 / std::max(darker * darker, 1.0e-6), 10.0e6));
+        m_masterNetwork.capacitor(cutEnd, Master::ground, 1.0e-9);
+        m_masterNetwork.resistor(mixed, top, 1.0e3 + 3.0e6 * brighter * brighter);
+        m_masterNetwork.capacitor(mixed, top, 470.0e-12);
+        m_masterNetwork.resistor(top, wiper, track(1 - master, 1.0e6));
         m_masterNetwork.resistor(wiper, Master::ground, track(master, 1.0e6));
         m_masterNetwork.capacitor(wiper, grid, 500.0e-12);
+        // Deep lets the lows through and takes some highs away. As in a real amplifier, 10 megohms
+        // across an open switch empty its capacitor. Any more, and the charge left by a loud note
+        // comes out as a thump when the switch closes.
         m_masterNetwork.capacitor(wiper, deepEnd, 10.0e-9);
-        // As in a real amplifier, 10 megohms across the open switch empty its capacitor. Any more,
-        // and the charge left by a loud note comes out as a thump when the switch closes.
         m_masterNetwork.resistor(deepEnd, grid, switched(10.0e6, 1.0, position.deep));
+        m_masterNetwork.resistor(mixed, darkEnd, switched(10.0e6, 1.0, position.deep));
+        m_masterNetwork.capacitor(darkEnd, Master::ground, 330.0e-12);
         // The grid resistor returns to the tail, which follows the signal: it looks larger.
         m_masterNetwork.resistor(grid, Master::ground, 1.8e6);
         m_masterNetwork.capacitor(grid, Master::ground, 40.0e-12);
         m_masterNetwork.finish(grid);
     }
-    m_power.configure(switched(820.0, 4700.0, position.dirtyPower),
-                      switched(3000.0, 10.0, position.presence));
-    m_power.setSupplyResistance(1500.0 * position.sag);
+    m_power.setFeedbackResistor(switched(820.0, 4700.0, position.dirty));
+    m_playGain = position.play;
 
-    // Dwell is about the density of the reverb: half of the level that it adds is taken back.
-    const double dwell = std::pow(4.0, 2 * position.dwell - 1);
-    m_dwellGain = 0.6 * dwell;
-    m_reverbGain = recoveryGain * audioTaper(position.reverb, 0.2) / std::sqrt(dwell);
+    // The send is about the density of the reverb: half of the level that it adds is taken back.
+    const double send = std::pow(4.0, 2 * position.reverbSend - 1);
+    m_sendGain = 0.6 * send;
+    m_returnGain = recoveryGain * audioTaper(position.reverbReturn, 0.2) / std::sqrt(send);
     // At zero the springs are not computed. They are emptied first, or turning the knob back up
     // would play what they held.
-    const bool isOn = position.reverb > 0.0;
+    const bool isOn = position.reverbReturn > 0.0;
     if (m_reverbIsOn && !isOn) {
         m_tank.reset();
         m_sendLows = 0.0;
@@ -250,10 +268,10 @@ double Amplifier::reverbReturn(double plate) noexcept SILVERLAND_NONBLOCKING {
     m_sendLows += m_sendCoefficient * (plate - m_sendLows);
     m_sendFade += m_fadeCoefficient * (1 - m_sendFade);
     const double driven =
-        driverVolts * std::tanh(m_dwellGain * m_sendFade * (plate - m_sendLows) / driverVolts);
+        driverVolts * std::tanh(m_sendGain * m_sendFade * (plate - m_sendLows) / driverVolts);
     const auto springs = static_cast<double>(m_tank.process(static_cast<float>(driven)));
     m_returnLows += m_returnCoefficient * (springs - m_returnLows);
-    return m_reverbGain * (springs - m_returnLows);
+    return m_returnGain * (springs - m_returnLows);
 }
 
 void Amplifier::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKING {
@@ -270,7 +288,7 @@ void Amplifier::process(std::span<float> samples) noexcept SILVERLAND_NONBLOCKIN
         const double output =
             m_oversampler.process(static_cast<double>(sample) * inputVolts,
                                   [this](double volts) { return processVolts(volts); });
-        sample = static_cast<float>(output * outputScale);
+        sample = static_cast<float>(output * outputScale * m_playGain);
 
         // The springs answer one sample late, in a straight line from one sample to the next.
         const double target = reverbReturn(m_sendSum / Oversampler::factor);

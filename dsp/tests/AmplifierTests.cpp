@@ -102,9 +102,9 @@ TEST_CASE("the preamplifier has the levels of an AB763") {
 }
 
 // The promise of docs/brief.md, for a firm attack of 200 mV and a light touch of 40 mV.
-TEST_CASE("the volume goes from clean to crunch, and the touch decides in between") {
-    const auto at = [](float volume, double peakVolts) {
-        return distortion({.volume = volume}, peakVolts);
+TEST_CASE("the gain goes from clean to crunch, and the touch decides in between") {
+    const auto at = [](float gain, double peakVolts) {
+        return distortion({.gain = gain}, peakVolts);
     };
     CHECK(at(3.0f, 0.2) < 0.02);
     CHECK(at(5.0f, 0.04) < 0.02);
@@ -115,20 +115,12 @@ TEST_CASE("the volume goes from clean to crunch, and the touch decides in betwee
     CHECK(at(7.0f, 0.03) < 0.02);
 }
 
-TEST_CASE("the dirty switches bring the crunch at a lower volume") {
-    // The first one saturates the preamplifier, whatever the master.
-    const AmplifierControls quiet{.volume = 4.0f, .master = 3.0f};
-    auto preamp = quiet;
-    preamp.dirtyPreamp = true;
-    CHECK(distortion(quiet, 0.15) < 0.02);
-    CHECK(distortion(preamp, 0.15) > 0.08);
-
-    // The second one is about the power stage, so the master must let the signal reach it.
-    const AmplifierControls loud{.volume = 4.0f, .master = 8.0f};
-    auto power = loud;
-    power.dirtyPower = true;
-    CHECK(distortion(loud, 0.15) < 0.02);
-    CHECK(distortion(power, 0.15) > 0.05);
+TEST_CASE("the dirty switch brings the crunch at a lower gain") {
+    const AmplifierControls clean{.gain = 4.0f, .master = 5.0f};
+    auto dirty = clean;
+    dirty.dirty = true;
+    CHECK(distortion(clean, 0.15) < 0.02);
+    CHECK(distortion(dirty, 0.15) > 0.08);
 }
 
 TEST_CASE("every tone control moves the part of the sound that it names") {
@@ -142,11 +134,16 @@ TEST_CASE("every tone control moves the part of the sound that it names") {
     CHECK(change({.bass = 0.0f}, 80.0) < -8.0);
     CHECK(change({.middle = 10.0f}, 500.0) > 2.0);
     CHECK(change({.middle = 0.0f}, 500.0) < -4.0);
-    CHECK(change({.presence = 10.0f}, 4000.0) > 3.0);
+    // The contour is flat half way, dark to the left and lean to the right (owner's manual).
+    CHECK(change({.contour = 0.0f}, 4000.0) < -5.0);
+    CHECK(change({.contour = 0.0f}, 100.0) > -1.5);
+    CHECK(change({.contour = 10.0f}, 100.0) < -5.0);
+    CHECK(change({.contour = 10.0f}, 4000.0) > -1.5);
+    CHECK(change({.deep = true}, 4000.0) < -1.5);
     CHECK(change({.bright = true}, 4000.0) > 3.0);
-    CHECK(change({.midBoost = true}, 500.0) > 3.0);
+    CHECK(change({.mid = true}, 500.0) > 3.0);
     CHECK(change({.deep = true}, 82.4) > 4.0); // the lowest note of a guitar
-    CHECK(change({.volume = 0.0f}, 1000.0) < -60.0);
+    CHECK(change({.gain = 0.0f}, 1000.0) < -60.0);
     CHECK(change({.master = 0.0f}, 1000.0) < -60.0);
 }
 
@@ -156,8 +153,8 @@ TEST_CASE("the amplifier sounds the same at every sample rate") {
         CAPTURE(rate, frequency);
         CHECK_THAT(gain({}, frequency, rate), WithinAbs(gain({}, frequency), 0.3));
     }
-    CHECK_THAT(20 * std::log10(harmonics({.volume = 7.0f}, 220.0, 0.2, rate)[3] /
-                               harmonics({.volume = 7.0f}, 220.0, 0.2)[3]),
+    CHECK_THAT(20 * std::log10(harmonics({.gain = 7.0f}, 220.0, 0.2, rate)[3] /
+                               harmonics({.gain = 7.0f}, 220.0, 0.2)[3]),
                WithinAbs(0.0, 0.5));
 }
 
@@ -167,7 +164,7 @@ TEST_CASE("silence stays silent, and the amplifier falls silent after the last n
     amplifier.process(samples);
     CHECK(std::ranges::all_of(samples, [](float x) { return std::abs(x) < 1.0e-9f; }));
 
-    amplifier.setControls({.volume = 10.0f, .master = 10.0f, .dirtyPreamp = true});
+    amplifier.setControls({.dirty = true, .gain = 10.0f, .master = 10.0f});
     auto note = sine(110.0, 1.0, 0.5, 48000.0);
     amplifier.process(note);
     std::vector<float> rest(96000, 0.0f);
@@ -179,13 +176,15 @@ TEST_CASE("moving a knob or a switch does not click") {
     // A click is a step much larger than the wave has with either setting: twice to four times for
     // those that were found. A volume that falls while the wave is at its top adds up to 0.4 by
     // itself.
-    const AmplifierControls after = GENERATE(
-        AmplifierControls{.volume = 9.0f}, AmplifierControls{.treble = 10.0f},
-        AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
-        AmplifierControls{.bright = true}, AmplifierControls{.midBoost = true},
-        AmplifierControls{.deep = true}, AmplifierControls{.dirtyPreamp = true},
-        AmplifierControls{.dirtyPower = true}, AmplifierControls{.reverb = 10.0f},
-        AmplifierControls{.reverb = 5.0f, .dwell = 10.0f}, AmplifierControls{.sag = 10.0f});
+    const AmplifierControls after =
+        GENERATE(AmplifierControls{.gain = 9.0f}, AmplifierControls{.treble = 10.0f},
+                 AmplifierControls{.bass = 0.0f}, AmplifierControls{.master = 1.0f},
+                 AmplifierControls{.bright = true}, AmplifierControls{.mid = true},
+                 AmplifierControls{.deep = true}, AmplifierControls{.dirty = true},
+                 AmplifierControls{.reverbReturn = 10.0f},
+                 AmplifierControls{.reverbSend = 10.0f, .reverbReturn = 5.0f},
+                 AmplifierControls{.contour = 0.0f}, AmplifierControls{.contour = 10.0f},
+                 AmplifierControls{.play = false});
 
     const auto settled = [](const AmplifierControls& controls) {
         Amplifier amplifier;
@@ -208,7 +207,7 @@ TEST_CASE("moving a knob or a switch does not click") {
 
 TEST_CASE("a switch does not thump in the silence after a loud note") {
     // The grids have drawn current during the note, and charged every capacitor in their way.
-    const AmplifierControls cranked{.volume = 8.5f, .master = 10.0f};
+    const AmplifierControls cranked{.gain = 8.5f, .master = 10.0f};
     auto after = cranked;
     const int changed = GENERATE(0, 1, 2, 3, 4);
     CAPTURE(changed);
@@ -217,16 +216,16 @@ TEST_CASE("a switch does not thump in the silence after a loud note") {
         after.bright = true;
         break;
     case 1:
-        after.midBoost = true;
+        after.mid = true;
         break;
     case 2:
         after.deep = true;
         break;
     case 3:
-        after.dirtyPreamp = true;
+        after.dirty = true;
         break;
     default:
-        after.dirtyPower = true;
+        after.contour = 0.0f;
     }
     Amplifier amplifier;
     amplifier.setControls(cranked);
@@ -248,7 +247,7 @@ TEST_CASE("a switch does not thump in the silence after a loud note") {
 TEST_CASE("the reverb adds to the sound and takes nothing from it") {
     const auto play = [](float reverb) {
         Amplifier amplifier;
-        amplifier.setControls({.reverb = reverb});
+        amplifier.setControls({.reverbReturn = reverb});
         amplifier.reset();
         auto samples = sine(330.0, 0.05, 0.1, 48000.0);
         samples.resize(96000, 0.0f);
@@ -272,14 +271,14 @@ TEST_CASE("the reverb adds to the sound and takes nothing from it") {
 
 TEST_CASE("a reverb closed then opened again does not play what it held") {
     Amplifier amplifier;
-    amplifier.setControls({.reverb = 8.0f});
+    amplifier.setControls({.reverbReturn = 8.0f});
     amplifier.reset();
     auto note = sine(330.0, 0.2, 0.5, 48000.0);
     amplifier.process(note);
-    amplifier.setControls({.reverb = 0.0f});
+    amplifier.setControls({.reverbReturn = 0.0f});
     std::vector<float> rest(48000, 0.0f);
     amplifier.process(rest);
-    amplifier.setControls({.reverb = 8.0f});
+    amplifier.setControls({.reverbReturn = 8.0f});
     std::ranges::fill(rest, 0.0f);
     amplifier.process(rest);
     CHECK(std::ranges::all_of(rest, [](float x) { return std::abs(x) < 1.0e-5f; }));
@@ -290,7 +289,7 @@ TEST_CASE("the amplifier does not care about the length of the blocks") {
     const auto play = [&](std::size_t length) {
         Amplifier amplifier;
         auto samples = input;
-        amplifier.setControls({.volume = 7.0f, .reverb = 5.0f, .sag = 5.0f});
+        amplifier.setControls({.reverbReturn = 5.0f, .contour = 3.0f, .gain = 7.0f});
         for (std::size_t start = 0; start < samples.size(); start += length)
             amplifier.process(
                 std::span(samples).subspan(start, std::min(length, samples.size() - start)));
@@ -314,20 +313,18 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
     std::vector<float> samples(256);
     for (int block = 0; block < 400; ++block) {
         const auto toggle = [&] { return knob(random) > 5.0f; };
-        amplifier.setControls({.volume = knob(random),
-                               .treble = knob(random),
+        amplifier.setControls({.treble = knob(random),
                                .middle = knob(random),
                                .bass = knob(random),
-                               .presence = knob(random),
-                               .master = knob(random),
                                .bright = toggle(),
-                               .midBoost = toggle(),
+                               .mid = toggle(),
                                .deep = toggle(),
-                               .dirtyPreamp = toggle(),
-                               .dirtyPower = toggle(),
-                               .reverb = knob(random),
-                               .dwell = knob(random),
-                               .sag = knob(random)});
+                               .reverbSend = knob(random),
+                               .reverbReturn = knob(random),
+                               .contour = knob(random),
+                               .dirty = toggle(),
+                               .gain = knob(random),
+                               .master = knob(random)});
         const float level =
             block % 3 == 0 ? 4.0f : 0.1f; // up to 17 V, with the trim at its highest
         for (float& sample : samples)
@@ -352,7 +349,7 @@ TEST_CASE("nothing the player does makes the amplifier fail") {
 
 TEST_CASE("a value that is not a number shows at the output, where the guard waits for it") {
     Amplifier amplifier;
-    amplifier.setControls({.reverb = 7.0f, .sag = 8.0f});
+    amplifier.setControls({.reverbReturn = 7.0f, .dirty = true});
     amplifier.reset();
     std::vector<float> samples(64, 0.0f);
     samples[10] = std::numeric_limits<float>::quiet_NaN();
@@ -367,14 +364,14 @@ TEST_CASE("a value that is not a number shows at the output, where the guard wai
 }
 
 TEST_CASE("after a reset the amplifier starts again exactly as new") {
-    const AmplifierControls controls{.reverb = 7.0f, .sag = 10.0f};
+    const AmplifierControls controls{.reverbReturn = 7.0f, .dirty = true};
     const auto owner = std::make_unique<Amplifier>();
     Amplifier& used = *owner;
     used.setControls(controls);
     used.reset();
     auto loud = sine(400.0, 2.0, 0.4, 48000.0);
     used.process(loud);
-    CHECK(used.powerStage().supply() < 380.0);
+    CHECK(used.powerStage().biasShift() > 1.0);
     used.reset();
 
     Amplifier fresh;
@@ -387,15 +384,16 @@ TEST_CASE("after a reset the amplifier starts again exactly as new") {
     CHECK(a == b);
 }
 
-// The sound that the user approved on 2026-12-25 (docs/listening/journal.md). If this fails, the
-// voicing has moved: put it back, or have the change listened to, and write both down.
-TEST_CASE("the approved sound has not moved") {
+// The voicing of the Dirty Wonderland, after its owner's manual
+// (docs/adr/0006-interface-studio.md). It waits for a verdict in docs/listening/journal.md. If this
+// fails, the voicing has moved: put it back, or have the change listened to, and write both down.
+TEST_CASE("the voicing has not moved") {
     // Small-signal gain from the jack to the loudspeaker, in dB.
-    for (const auto& [frequency, expected] : {std::pair{90.0, 51.20},
-                                              {400.0, 45.58},
-                                              {1000.0, 47.53},
-                                              {4000.0, 57.24},
-                                              {9000.0, 56.78}}) {
+    for (const auto& [frequency, expected] : {std::pair{90.0, 48.44},
+                                              {400.0, 42.93},
+                                              {1000.0, 44.66},
+                                              {4000.0, 53.99},
+                                              {9000.0, 54.03}}) {
         CAPTURE(frequency);
         CHECK_THAT(gain({}, frequency), WithinAbs(expected, 0.05));
     }
@@ -407,12 +405,7 @@ TEST_CASE("the approved sound has not moved") {
             CHECK_THAT(20 * std::log10(h[i + 1]), WithinAbs(expected[i], 0.1));
         }
     };
-    shape({}, {30.22, -0.21, 9.60, -0.47});
-    shape({.volume = 6.5f,
-           .middle = 6.5f,
-           .bass = 4.5f,
-           .presence = 3.5f,
-           .master = 7.0f,
-           .dirtyPreamp = true},
-          {29.83, 5.30, 14.75, -4.25});
+    shape({}, {29.88, 0.07, 4.08, -3.89});
+    shape({.middle = 6.5f, .dirty = true, .gain = 4.5f, .master = 6.0f},
+          {30.60, -6.08, 15.51, -4.41});
 }
