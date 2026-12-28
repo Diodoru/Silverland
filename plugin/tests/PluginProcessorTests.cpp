@@ -8,6 +8,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <atomic>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <random>
@@ -668,4 +669,34 @@ TEST_CASE("write pictures of the editor", "[.][snapshot]") {
         juce::FileOutputStream stream(file);
         REQUIRE(juce::PNGImageFormat().writeImageToStream(image, stream));
     }
+}
+
+// The lab measures the core alone. This is the whole plugin, cabinet included.
+TEST_CASE("measure the load of the plugin", "[.][load]") {
+    for (const double rate : {48000.0, 192000.0})
+        for (const int length : {32, 128, 480}) {
+            Fixture fixture(rate);
+            for (const bool isFull : {false, true}) {
+                if (isFull)
+                    openEverything(fixture.plugin);
+                fixture.plugin.prepareToPlay(rate, length);
+                juce::AudioBuffer<float> buffer(2, length);
+                juce::MidiBuffer midi;
+                const auto input = pluck(length, 0.2f);
+                std::vector<double> times;
+                for (int block = 0; block < static_cast<int>(rate) / length; ++block) {
+                    buffer.copyFrom(0, 0, input.data(), length);
+                    const auto start = juce::Time::getHighResolutionTicks();
+                    fixture.plugin.processBlock(buffer, midi);
+                    times.push_back(juce::Time::highResolutionTicksToSeconds(
+                        juce::Time::getHighResolutionTicks() - start));
+                }
+                std::ranges::sort(times);
+                const double budget = length / rate / 100;
+                std::printf("%6.0f Hz, blocks of %3d, %s: median %5.1f %%, 99th %5.1f %%\n", rate,
+                            length, isFull ? "effects on " : "effects off",
+                            times[times.size() / 2] / budget,
+                            times[times.size() * 99 / 100] / budget);
+            }
+        }
 }
