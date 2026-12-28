@@ -14,8 +14,9 @@ Projet personnel. Ce n'est ni un clone, ni un produit affilié aux marques cité
 | P1 | Tête d'ampli complète, application autonome | acceptée à l'écoute le 25/12/2026 |
 | P2 | Calibration à l'oreille | au fil des retours |
 | P3 | Reverb à ressorts | acceptée, simplifiée en P4 |
-| P4 | Ampli d'après le manuel, écho, une seule reverb en rack, presets, interface en images | en réglage |
-| P5 | Pédales avant l'ampli, gate, accordeur | à venir |
+| P4 | Ampli d'après le manuel, écho, une seule reverb en rack, presets, interface en images | acceptée le 28/12/2026 |
+| P5 | Compresseur, overdrive, fuzz, chorus, accordeur, 36 sons | à essayer |
+| P6 | Porte de bruit, si le besoin se confirme | à décider |
 
 Le but, le son visé et la chaîne complète : [docs/brief.md](docs/brief.md).
 
@@ -32,7 +33,7 @@ powershell -ExecutionPolicy RemoteSigned -File tools\install.ps1   # installer l
 ## Documentation
 
 - [docs/brief.md](docs/brief.md) : ce qu'on construit, et dans quel ordre.
-- [docs/reaper](docs/reaper) : fiches d'essai, à faire guitare en main. La dernière : [p4.md](docs/reaper/p4.md).
+- [docs/reaper](docs/reaper) : fiches d'essai, à faire guitare en main. La dernière : [p5.md](docs/reaper/p5.md).
 - [CLAUDE.md](CLAUDE.md) : règles de développement et invariants temps réel.
 - [docs/adr](docs/adr) : décisions structurantes et alternatives écartées.
 - [docs/listening](docs/listening/README.md) : prises DI, témoins et journal d'écoute.
