@@ -28,6 +28,8 @@ public:
 
     /// Factory presets first, then those of the player by name.
     [[nodiscard]] std::vector<Preset> presets() const;
+    /// Looks at the folder again: another window, or the player, may have added files.
+    void refresh();
     [[nodiscard]] int currentIndex() const;
     [[nodiscard]] juce::String currentName() const;
     /// True if a control has moved since the preset was loaded or saved.
@@ -39,27 +41,33 @@ public:
 
     /// Writes the present sound over the current preset, or fails if it belongs to the factory.
     juce::Result save();
-    /// Creates a preset, or replaces the one of the same name.
+    /// Creates a preset, or replaces the one of the same name. The names of the factory are taken.
     juce::Result saveAs(const juce::String& name);
     /// Sends the current preset to the recycle bin.
     juce::Result remove();
     [[nodiscard]] bool canChangeCurrent() const;
+    /// Among the presets of the player, on disk at this moment.
     [[nodiscard]] bool exists(const juce::String& name) const;
+    [[nodiscard]] static bool isFactoryName(const juce::String& name);
     [[nodiscard]] const juce::File& folder() const { return m_folder; }
 
     /// After a project was opened: finds the preset it was made with. The controls do not move.
     void recall(const juce::String& name);
 
 private:
-    void scan();
+    /// Which preset is loaded: a factory one by its name, one of the player by its file.
+    struct Reference {
+        juce::String name;
+        juce::File file;
+        silverland::Panel panel;
+    };
+
     [[nodiscard]] silverland::Panel present() const;
-    [[nodiscard]] int find(const juce::String& name) const;
 
     juce::AudioProcessorValueTreeState& m_parameters;
     const juce::File m_folder;
     /// Never held while the host is called.
     juce::CriticalSection m_lock;
     std::vector<Preset> m_presets;
-    juce::String m_currentName;
-    silverland::Panel m_reference;
+    Reference m_current;
 };

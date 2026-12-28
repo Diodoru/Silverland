@@ -36,7 +36,7 @@ void View::showValue(juce::Slider& slider) {
 
 // ------------------------------------------------------------------------------------------------
 
-AmpView::AmpView(PluginProcessor& processor, const Pictures& pictures) : View(pictures.ampOff) {
+AmpView::AmpView(PluginProcessor& processor, Pictures& pictures) : View(pictures.ampOff()) {
     using namespace scene::amp;
     auto& state = processor.parameters();
     struct Entry {
@@ -64,14 +64,15 @@ AmpView::AmpView(PluginProcessor& processor, const Pictures& pictures) : View(pi
         {Parameter::deep, "Des graves plus profonds et des aigus plus doux."},
     }};
     for (std::size_t i = 0; i < switches.size(); ++i)
-        make<SceneSwitch>(state, switches[i].parameter, switches[i].help, pictures.ampOn,
+        make<SceneSwitch>(state, switches[i].parameter, switches[i].help, pictures.ampOn(),
                           square({switchX[i], switchY}, 17));
     make<SceneSwitch>(state, Parameter::dirty,
                       "Fait saturer l'ampli plus tôt : crunch dès Gain 4, lead au-delà.",
-                      pictures.ampOn, square(dirty, 25));
+                      pictures.ampOn(), square(dirty, 25));
     constexpr const char* standbyHelp = "En bas, l'ampli est en veille : plus aucun son.";
-    make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn, square(standby, 25));
-    make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn, square(lamp, 14), 34.0f);
+    make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(standby, 25));
+    make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(lamp, 14),
+                      34.0f);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -84,7 +85,6 @@ public:
     MicrophoneTravel(State& state, const char* help)
         : Knob(state, Parameter::microphonePosition, help) {
         setSliderStyle(LinearHorizontal);
-        setSliderSnapsToMousePosition(true);
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         constexpr float reach = 10;
         setBounds(juce::Rectangle<float>(scene::cab::speaker.x - reach, scene::cab::speaker.y - 60,
@@ -93,24 +93,32 @@ public:
     }
     void paint(juce::Graphics&) override {}
 
-    void mouseDown(const juce::MouseEvent& event) override { follow(event); }
-    void mouseDrag(const juce::MouseEvent& event) override { follow(event); }
-    void mouseUp(const juce::MouseEvent&) override {}
-
-private:
-    void follow(const juce::MouseEvent& event) {
-        const float along =
-            (event.position.x + static_cast<float>(getX()) - scene::cab::speaker.x) /
-            scene::cab::coneRadius;
-        setValue(static_cast<double>(std::clamp(along, 0.0f, 1.0f) * 10),
+    void mouseDown(const juce::MouseEvent& event) override {
+        // Held where it was taken: it follows the mouse, without jumping to it first.
+        m_grip = placeOf(event) - static_cast<float>(getValue()) / 10;
+        m_gesture = std::make_unique<ScopedDragNotification>(*this);
+    }
+    void mouseDrag(const juce::MouseEvent& event) override {
+        setValue(static_cast<double>(std::clamp(placeOf(event) - m_grip, 0.0f, 1.0f) * 10),
                  juce::sendNotificationSync);
     }
+    void mouseUp(const juce::MouseEvent&) override { m_gesture.reset(); }
+
+private:
+    /// 0 at the centre of the speaker, 1 at the edge of its cone.
+    [[nodiscard]] float placeOf(const juce::MouseEvent& event) const {
+        return (event.position.x + static_cast<float>(getX()) - scene::cab::speaker.x) /
+               scene::cab::coneRadius;
+    }
+
+    float m_grip = 0.0f;
+    std::unique_ptr<ScopedDragNotification> m_gesture;
 };
 
 } // namespace
 
-CabView::CabView(PluginProcessor& processor, const Pictures& pictures)
-    : View(pictures.cabinet), m_microphone(pictures.microphone) {
+CabView::CabView(PluginProcessor& processor, Pictures& pictures)
+    : View(pictures.cabinet()), m_microphone(pictures.microphone()) {
     constexpr const char* help =
         "Fais glisser le micro. Au centre du haut-parleur : brillant. Au bord : doux et rond.";
     auto& travel = make<MicrophoneTravel>(processor.parameters(), help);
@@ -128,6 +136,10 @@ CabView::~CabView() {
 void CabView::paint(juce::Graphics& graphics) {
     View::paint(graphics);
 
+    // The wall is bright in places: the text needs a darker ground.
+    graphics.setColour(Theme::night.withAlpha(0.62f));
+    graphics.fillRoundedRectangle(36, 358, 250, 122, 8.0f);
+    graphics.fillRoundedRectangle(838, 358, 250, 162, 8.0f);
     const auto write = [&](const juce::String& text, const juce::Font& font, float x, float y,
                            float width, juce::Colour colour, juce::Justification place) {
         graphics.setFont(font);
@@ -144,7 +156,7 @@ void CabView::paint(juce::Graphics& graphics) {
     write(juce::String::fromUTF8(
               "L'enceinte de l'ampli : un haut-parleur de 12 pouces dans une caisse ouverte à "
               "l'arrière. C'est lui qui donne le son rond et boisé."),
-          Theme::text(14.5f), 52, 398, 218, Theme::white.withAlpha(0.8f), left);
+          Theme::text(14.5f), 52, 398, 218, Theme::white.withAlpha(0.92f), left);
 
     write("PLACE DU MICRO", Theme::label(14), 853, 372, 220, Theme::white, middle);
     const double position = m_position->getValue();
@@ -153,7 +165,7 @@ void CabView::paint(juce::Graphics& graphics) {
                                  : position <= 6 ? "Entre les deux : équilibré"
                                  : position <= 8 ? "Vers le bord : doux"
                                                  : "Au bord : rond et sombre"),
-          Theme::text(14.5f), 853, 486, 220, Theme::white.withAlpha(0.8f), middle);
+          Theme::text(14.5f), 853, 486, 220, Theme::white.withAlpha(0.92f), middle);
 }
 
 void CabView::paintOverChildren(juce::Graphics& graphics) {
@@ -176,9 +188,9 @@ void CabView::paintOverChildren(juce::Graphics& graphics) {
 
 // ------------------------------------------------------------------------------------------------
 
-RackView::RackView(PluginProcessor& processor, const Pictures& pictures)
-    : View(pictures.rackOff), m_processor(processor), m_on(pictures.rackOn),
-      m_tapLight(Pictures::glowFrom(pictures.rackOn,
+RackView::RackView(PluginProcessor& processor, Pictures& pictures)
+    : View(pictures.rackOff()), m_processor(processor), m_on(pictures.rackOn()),
+      m_tapLight(Pictures::glowFrom(pictures.rackOn(),
                                     square(scene::rack::echoTap, scene::rack::buttonHalf + 22))) {
     using namespace scene::rack;
     auto& state = processor.parameters();
@@ -206,14 +218,15 @@ RackView::RackView(PluginProcessor& processor, const Pictures& pictures)
                              echoMode, -50.0f, 50.0f));
     make<SceneSwitch>(state, Parameter::echoSync,
                       "Libre : en millisecondes. Tempo : calé sur les notes du projet.",
-                      pictures.rackOn,
+                      pictures.rackOn(),
                       juce::Rectangle<float>(50, 26).withCentre({echoSync.x, echoSync.y}));
-    make<SceneSwitch>(state, Parameter::echoOn, "Allume l'écho.", pictures.rackOn,
+    make<SceneSwitch>(state, Parameter::echoOn, "Allume l'écho.", pictures.rackOn(),
                       square(echoPower, buttonHalf + 2), 20.0f);
 
     auto& tapButton = make<juce::ToggleButton>();
     tapButton.setBounds(square(echoTap, buttonHalf + 2).toNearestInt());
     tapButton.setAlpha(0.0f);
+    tapButton.setTitle("Tap");
     tapButton.setTooltip(
         juce::String::fromUTF8("TAP  -  Tape le rythme ici : l'écho prend ton tempo."));
     tapButton.onStateChange = [this, &tapButton, wasDown = false]() mutable {
@@ -237,8 +250,8 @@ RackView::RackView(PluginProcessor& processor, const Pictures& pictures)
     }};
     for (std::size_t i = 0; i < faders.size(); ++i)
         showValue(
-            make<Fader>(state, faders[i].parameter, faders[i].help, faderX[i], pictures.fader));
-    make<SceneSwitch>(state, Parameter::spaceOn, "Allume la reverb studio.", pictures.rackOn,
+            make<Fader>(state, faders[i].parameter, faders[i].help, faderX[i], pictures.fader()));
+    make<SceneSwitch>(state, Parameter::spaceOn, "Allume la reverb studio.", pictures.rackOn(),
                       square(reverbPower, buttonHalf + 2), 20.0f);
 }
 

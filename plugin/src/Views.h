@@ -37,13 +37,13 @@ private:
 
 class AmpView final : public View {
 public:
-    AmpView(PluginProcessor& processor, const Pictures& pictures);
+    AmpView(PluginProcessor& processor, Pictures& pictures);
 };
 
 /// The cabinet, with a microphone to drag in front of the speaker.
 class CabView final : public View, private juce::Slider::Listener {
 public:
-    CabView(PluginProcessor& processor, const Pictures& pictures);
+    CabView(PluginProcessor& processor, Pictures& pictures);
     ~CabView() override;
     void paint(juce::Graphics& graphics) override;
     void paintOverChildren(juce::Graphics& graphics) override;
@@ -58,7 +58,7 @@ private:
 /// The echo and the reverb.
 class RackView final : public View {
 public:
-    RackView(PluginProcessor& processor, const Pictures& pictures);
+    RackView(PluginProcessor& processor, Pictures& pictures);
     void paint(juce::Graphics& graphics) override;
     void refresh(const PluginProcessor::Levels& levels) override;
 

@@ -45,9 +45,11 @@ public:
     void refresh(const PluginProcessor::Levels& levels);
     void paint(juce::Graphics& graphics) override;
     void mouseDown(const juce::MouseEvent& event) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
 private:
     juce::Rectangle<int> m_box;
+    Knob m_input;
     juce::TextButton m_close;
     float m_peak = -100.0f; // the loudest of the last seconds, in dBFS
     int m_ticksSincePeak = 0;

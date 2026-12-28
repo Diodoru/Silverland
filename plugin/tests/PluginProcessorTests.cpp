@@ -121,20 +121,20 @@ TEST_CASE("turning the input or the output does not click, and lands on the righ
 }
 
 TEST_CASE("every control reaches the sound") {
-    const auto input = pluck(48000);
+    const auto input = pluck(24000);
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         const auto parameter = static_cast<Parameter>(i);
         CAPTURE(spec(parameter).id);
         const auto play = [&](float value) {
             Fixture fixture;
             openEverything(fixture.plugin);
-            // Synchronisation needs a time that is not a note, and a tempo: tested below.
+            set(fixture.plugin, Parameter::echoTime, 120.0f); // several repeats in half a second
             set(fixture.plugin, parameter, value);
             fixture.plugin.prepareToPlay(sampleRate, blockSize);
             return renderStereo(fixture.plugin, input, [] { return blockSize; });
         };
         if (parameter == Parameter::echoSync)
-            continue;
+            continue; // it needs a tempo: tested below
         const auto lowest = play(spec(parameter).minimum);
         const auto highest = play(spec(parameter).maximum);
         CHECK(std::max(largestDifference(lowest.left, highest.left),
@@ -509,6 +509,96 @@ TEST_CASE("only mono and stereo are accepted") {
     CHECK(accepts(stereo, stereo));
     CHECK_FALSE(accepts(juce::AudioChannelSet::create5point1(), stereo));
     CHECK_FALSE(accepts(juce::AudioChannelSet::disabled(), stereo));
+}
+
+namespace {
+
+/// The first component of a kind, wherever it is in the window.
+template <typename Kind, typename Condition>
+Kind* findChild(juce::Component& parent, Condition condition) {
+    for (auto* child : parent.getChildren()) {
+        if (child == nullptr)
+            continue;
+        if (auto* found = dynamic_cast<Kind*>(child); found != nullptr && condition(*found))
+            return found;
+        if (auto* found = findChild<Kind>(*child, condition))
+            return found;
+    }
+    return nullptr;
+}
+
+juce::MouseEvent mouseAt(juce::Component& component, float x, float y) {
+    const auto now = juce::Time::getCurrentTime();
+    return {juce::Desktop::getInstance().getMainMouseSource(),
+            {x, y},
+            juce::ModifierKeys::leftButtonModifier,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            &component,
+            &component,
+            now,
+            {x, y},
+            now,
+            1,
+            true};
+}
+
+} // namespace
+
+TEST_CASE("the microphone is dragged in one gesture, from where it was taken") {
+    struct Gestures final : juce::AudioProcessorListener {
+        int begun = 0;
+        int ended = 0;
+        void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override {
+            ++begun;
+        }
+        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override {
+            ++ended;
+        }
+    } gestures;
+    Fixture fixture;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    dynamic_cast<PluginEditor&>(*editor).showPage(1);
+    auto* travel = findChild<juce::Slider>(*editor, [](const juce::Slider& slider) {
+        return slider.getSliderStyle() == juce::Slider::LinearHorizontal;
+    });
+    REQUIRE(travel != nullptr);
+    fixture.plugin.addListener(&gestures);
+
+    const float start = get(fixture.plugin, Parameter::microphonePosition);
+    travel->mouseDown(mouseAt(*travel, 120, 80));
+    CHECK(get(fixture.plugin, Parameter::microphonePosition) == start); // no jump
+    for (int step = 1; step <= 10; ++step)
+        travel->mouseDrag(mouseAt(*travel, 120 - 3.0f * static_cast<float>(step), 80));
+    travel->mouseUp(mouseAt(*travel, 90, 80));
+    CHECK(gestures.begun == 1);
+    CHECK(gestures.ended == 1);
+    CHECK(std::abs(get(fixture.plugin, Parameter::microphonePosition) -
+                   (start - 300.0f / scene::cab::coneRadius)) < 0.05f);
+    fixture.plugin.removeListener(&gestures);
+}
+
+TEST_CASE("the size of the window is kept, and an undo in the host does not touch it") {
+    Fixture fixture;
+    fixture.plugin.editorWidth = 1400;
+    juce::MemoryBlock state;
+    fixture.plugin.getStateInformation(state);
+    fixture.plugin.editorWidth = 0;
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(fixture.plugin.editorWidth == 1400);
+
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(
+        fixture.plugin.createEditorAndMakeActive());
+    CHECK(editor->getWidth() == 1400);
+    CHECK(editor->getHeight() == 900);
+    editor->setSize(1120, 720);
+    fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    CHECK(fixture.plugin.editorWidth == 1120);
 }
 
 TEST_CASE("the editor can be opened, looked through and closed repeatedly") {

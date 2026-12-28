@@ -9,6 +9,8 @@ using silverland::spec;
 namespace {
 
 constexpr float halfTurn = juce::MathConstants<float>::pi;
+/// Two seconds: the time to look up from the guitar.
+constexpr int redTicks = 60;
 
 juce::Rectangle<int> around(float x, float y, float radius) {
     return juce::Rectangle<float>(2 * radius, 2 * radius).withCentre({x, y}).toNearestInt();
@@ -79,6 +81,7 @@ Fader::Fader(State& state, Parameter parameter, const char* help, float centreX,
              const juce::Image& cap)
     : Knob(state, parameter, help), m_cap(cap) {
     setSliderStyle(LinearVertical);
+    setSliderSnapsToMousePosition(false); // touching the cap must not move it
     setMouseDragSensitivity(juce::roundToInt(scene::rack::faderBottom - scene::rack::faderTop));
     setBounds(juce::Rectangle<float>(centreX - 24, scene::rack::faderTop - 16, 48,
                                      scene::rack::faderBottom - scene::rack::faderTop + 32)
@@ -142,15 +145,11 @@ void LevelMeter::show(float peak, bool hasClipped) {
     const float level =
         std::clamp(1 - juce::Decibels::gainToDecibels(peak, floor) / floor, 0.0f, 1.0f);
     const float next = std::max(level, m_level - 0.02f);
-    if (std::abs(next - m_level) < 0.0005f && !(hasClipped && !m_hasClipped))
+    const bool wasRed = m_redTicks > 0;
+    m_redTicks = hasClipped ? redTicks : std::max(m_redTicks - 1, 0);
+    if (std::abs(next - m_level) < 0.0005f && wasRed == (m_redTicks > 0))
         return;
     m_level = next;
-    m_hasClipped = m_hasClipped || hasClipped;
-    repaint();
-}
-
-void LevelMeter::mouseDown(const juce::MouseEvent&) {
-    m_hasClipped = false;
     repaint();
 }
 
@@ -158,7 +157,7 @@ void LevelMeter::paint(juce::Graphics& graphics) {
     auto area = getLocalBounds().toFloat();
     const auto light = area.removeFromTop(5);
     area.removeFromTop(3);
-    graphics.setColour(m_hasClipped ? Theme::red : Theme::white.withAlpha(0.18f));
+    graphics.setColour(m_redTicks > 0 ? Theme::red : Theme::white.withAlpha(0.18f));
     graphics.fillRoundedRectangle(light, 1.5f);
     graphics.setColour(Theme::white.withAlpha(0.14f));
     graphics.fillRoundedRectangle(area, 2.0f);

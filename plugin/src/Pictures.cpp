@@ -9,24 +9,32 @@
 
 namespace {
 
-juce::Image load(const char* data, int size) {
-    return juce::ImageFileFormat::loadFrom(data, static_cast<std::size_t>(size));
-}
-
 float sharpnessOf(const juce::Image& picture) {
     return static_cast<float>(picture.getWidth()) / static_cast<float>(scene::width);
 }
 
 } // namespace
 
-Pictures::Pictures()
-    : ampOff(load(BinaryData::ampoff_jpg, BinaryData::ampoff_jpgSize)),
-      ampOn(load(BinaryData::ampon_jpg, BinaryData::ampon_jpgSize)),
-      cabinet(load(BinaryData::cab_jpg, BinaryData::cab_jpgSize)),
-      rackOff(load(BinaryData::rackoff_jpg, BinaryData::rackoff_jpgSize)),
-      rackOn(load(BinaryData::rackon_jpg, BinaryData::rackon_jpgSize)),
-      microphone(load(BinaryData::microphone_png, BinaryData::microphone_pngSize)),
-      fader(load(BinaryData::fader_png, BinaryData::fader_pngSize)) {}
+const juce::Image& Pictures::get(std::size_t index) {
+    struct File {
+        const char* data;
+        int size;
+    };
+    const std::array<File, count> files{{
+        {BinaryData::ampoff_jpg, BinaryData::ampoff_jpgSize},
+        {BinaryData::ampon_jpg, BinaryData::ampon_jpgSize},
+        {BinaryData::cab_jpg, BinaryData::cab_jpgSize},
+        {BinaryData::rackoff_jpg, BinaryData::rackoff_jpgSize},
+        {BinaryData::rackon_jpg, BinaryData::rackon_jpgSize},
+        {BinaryData::microphone_png, BinaryData::microphone_pngSize},
+        {BinaryData::fader_png, BinaryData::fader_pngSize},
+    }};
+    juce::Image& image = m_images[index];
+    if (image.isNull())
+        image = juce::ImageFileFormat::loadFrom(files[index].data,
+                                                static_cast<std::size_t>(files[index].size));
+    return image;
+}
 
 void Pictures::drawPart(juce::Graphics& graphics, const juce::Image& picture,
                         juce::Rectangle<float> area, float opacity) {

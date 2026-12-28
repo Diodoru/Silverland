@@ -294,7 +294,9 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     convert(state);
     m_parameters.replaceState(state);
     m_presets.recall(state[presetProperty].toString());
-    editorWidth = static_cast<int>(state[editorWidthProperty]);
+    if (getActiveEditor() ==
+        nullptr) // an undo in the host must not lose the size of an open window
+        editorWidth = static_cast<int>(state[editorWidthProperty]);
     m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
 }
 

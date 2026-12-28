@@ -7,9 +7,6 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-#include <functional>
-#include <memory>
-
 using State = juce::AudioProcessorValueTreeState;
 
 /// A slider bound to a parameter, that shows its value while the mouse is on it.
@@ -71,16 +68,14 @@ private:
     State::ButtonAttachment m_attachment;
 };
 
-/// A vertical bar that rises fast and falls slowly, in dBFS.
+/// A vertical bar that rises fast and falls slowly, in dBFS. The light above turns red for a while
+/// when something has clipped.
 class LevelMeter final : public juce::Component {
 public:
     void show(float peak, bool hasClipped);
     void paint(juce::Graphics& graphics) override;
-    void mouseDown(const juce::MouseEvent& event) override;
-
-    std::function<void()> onReset;
 
 private:
     float m_level = 0.0f;
-    bool m_hasClipped = false;
+    int m_redTicks = 0;
 };

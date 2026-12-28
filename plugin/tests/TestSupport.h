@@ -18,8 +18,9 @@ constexpr int blockSize = 512;
 class TemporaryFolder {
 public:
     TemporaryFolder()
+        // Several tests run at the same time, each in its own process.
         : m_folder(juce::File::getSpecialLocation(juce::File::tempDirectory)
-                       .getNonexistentChildFile("silverland-test", {}, false)) {}
+                       .getChildFile("silverland-test-" + juce::Uuid().toString())) {}
     ~TemporaryFolder() { m_folder.deleteRecursively(); }
 
     TemporaryFolder(const TemporaryFolder&) = delete;

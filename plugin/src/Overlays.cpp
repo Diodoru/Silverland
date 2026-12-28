@@ -114,13 +114,26 @@ void Question::paint(juce::Graphics& graphics) {
 
 // ------------------------------------------------------------------------------------------------
 
-InputGuide::InputGuide(PluginProcessor&) {
+InputGuide::InputGuide(PluginProcessor& processor)
+    : m_input(processor.parameters(), silverland::Parameter::inputTrim,
+              "Le même que celui du haut de la fenêtre.") {
     setSize(scene::width, scene::height);
+    setWantsKeyboardFocus(true);
     m_box = getLocalBounds().withSizeKeepingCentre(700, 470);
     m_close.setButtonText(juce::String::fromUTF8("C'est réglé"));
     m_close.setBounds(m_box.getRight() - 176, m_box.getBottom() - 54, 150, 32);
     m_close.onClick = [this] { setVisible(false); };
     addAndMakeVisible(m_close);
+    m_input.setBounds(m_box.getRight() - 124, m_box.getY() + 194, 74, 74);
+    m_input.onValueChange = [this] { repaint(m_box); };
+    addAndMakeVisible(m_input);
+}
+
+bool InputGuide::keyPressed(const juce::KeyPress& key) {
+    if (key != juce::KeyPress::escapeKey && key != juce::KeyPress::returnKey)
+        return false;
+    setVisible(false);
+    return true;
 }
 
 void InputGuide::mouseDown(const juce::MouseEvent& event) {
@@ -164,7 +177,7 @@ void InputGuide::paint(juce::Graphics& graphics) {
         {"Allume INST sur l'entrée de la guitare",
          "Le bouton de la Scarlett doit être allumé. Éteins Air, Auto et Safe."},
         {"Mets le gain de la Scarlett au minimum",
-         "Tourné à fond vers la gauche. C'est le niveau pour lequel l'ampli est calé."},
+         "Baisse-le autant qu'il peut, vers la gauche. L'ampli est calé sur ce niveau."},
         {"Laisse INPUT à 0 dB dans Silverland",
          "L'ampli reçoit alors la vraie tension de ta guitare, comme avec un câble."},
         {"Monte le volume de la guitare et joue le plus fort possible",
@@ -187,6 +200,15 @@ void InputGuide::paint(juce::Graphics& graphics) {
         graphics.setFont(Theme::text(14.5f));
         graphics.drawText(juce::String::fromUTF8(steps[i].text), row, juce::Justification::topLeft);
     }
+
+    graphics.setColour(Theme::white);
+    graphics.setFont(Theme::label(13));
+    graphics.drawText("INPUT", m_input.getBounds().translated(0, -46),
+                      juce::Justification::centred);
+    graphics.setFont(Theme::text(14, true));
+    graphics.drawText((m_input.getValue() > 0 ? "+" : "") + juce::String(m_input.getValue(), 1) +
+                          " dB",
+                      m_input.getBounds().translated(0, 46), juce::Justification::centred);
 
     inside.removeFromTop(16);
     const auto bar = inside.removeFromTop(20).toFloat();

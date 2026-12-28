@@ -9,7 +9,7 @@ using silverland::Parameter;
 /// A page, drawn as what it shows.
 class Header::PageButton final : public juce::Button {
 public:
-    PageButton(int page, const char* name) : Button(name), m_page(page) {
+    PageButton(int page, const char* name) : Button(juce::String::fromUTF8(name)), m_page(page) {
         setTooltip(juce::String::fromUTF8(name));
         setClickingTogglesState(false);
     }
@@ -59,7 +59,8 @@ private:
 /// An arrow.
 class Header::IconButton final : public juce::Button {
 public:
-    IconButton(const char* name, bool pointsRight) : Button(name), m_pointsRight(pointsRight) {
+    IconButton(const char* name, bool pointsRight)
+        : Button(juce::String::fromUTF8(name)), m_pointsRight(pointsRight) {
         setTooltip(juce::String::fromUTF8(name));
     }
     void paintButton(juce::Graphics& graphics, bool isHighlighted, bool) override {
@@ -104,8 +105,10 @@ Header::Header(PluginProcessor& processor)
 
     m_input.setBounds(62, 58, 62, 62);
     m_output.setBounds(scene::width - 124, 58, 62, 62);
-    for (Knob* knob : {&m_input, &m_output})
+    for (Knob* knob : {&m_input, &m_output}) {
+        knob->onValueChange = [this] { repaint(); }; // the number is written here, below the knob
         addAndMakeVisible(*knob);
+    }
     m_inputMeter.setBounds(38, 44, 9, 96);
     m_outputMeter.setBounds(scene::width - 47, 44, 9, 96);
     addAndMakeVisible(m_inputMeter);
@@ -171,6 +174,7 @@ void Header::save() {
 }
 
 void Header::openPresetMenu() {
+    m_processor.presets().refresh();
     const auto presets = m_processor.presets().presets();
     const int current = m_processor.presets().currentIndex();
     juce::PopupMenu menu;

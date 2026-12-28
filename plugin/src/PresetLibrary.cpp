@@ -16,6 +16,11 @@ const juce::Identifier valueType{"Value"};
 const juce::Identifier idProperty{"id"};
 const juce::Identifier valueProperty{"value"};
 
+/// The file that a name gives, whatever the player typed.
+juce::String legal(const juce::String& name) {
+    return juce::File::createLegalFileName(name.trim()).trim();
+}
+
 /// The input belongs to the guitar and to the audio interface: no preset touches it.
 bool belongsToPresets(std::size_t index) {
     return index != static_cast<std::size_t>(Parameter::inputTrim);
@@ -54,10 +59,8 @@ bool writePanel(const Panel& panel, const juce::File& file) {
 
 PresetLibrary::PresetLibrary(juce::AudioProcessorValueTreeState& parameters, juce::File folder)
     : m_parameters(parameters), m_folder(std::move(folder)) {
-    scan();
-    const juce::ScopedLock lock(m_lock);
-    m_currentName = m_presets.front().name;
-    m_reference = m_presets.front().panel;
+    refresh();
+    m_current = {m_presets.front().name, {}, m_presets.front().panel};
 }
 
 juce::File PresetLibrary::defaultFolder() {
@@ -73,10 +76,10 @@ std::vector<PresetLibrary::Preset> PresetLibrary::presets() const {
 
 juce::String PresetLibrary::currentName() const {
     const juce::ScopedLock lock(m_lock);
-    return m_currentName;
+    return m_current.name;
 }
 
-void PresetLibrary::scan() {
+void PresetLibrary::refresh() {
     std::vector<Preset> found;
     for (const auto& preset : silverland::factoryPresets())
         found.push_back({juce::String::fromUTF8(preset.category),
@@ -105,21 +108,23 @@ Panel PresetLibrary::present() const {
     return panel;
 }
 
-int PresetLibrary::find(const juce::String& name) const {
+int PresetLibrary::currentIndex() const {
     const juce::ScopedLock lock(m_lock);
-    // From the end: a preset of the player hides a factory one of the same name.
-    for (auto i = static_cast<int>(m_presets.size()) - 1; i >= 0; --i)
-        if (m_presets[static_cast<std::size_t>(i)].name == name)
-            return i;
+    for (std::size_t i = 0; i < m_presets.size(); ++i)
+        if (m_presets[i].file == m_current.file && m_presets[i].name == m_current.name)
+            return static_cast<int>(i);
     return -1;
 }
 
-int PresetLibrary::currentIndex() const {
-    return find(currentName());
+bool PresetLibrary::isFactoryName(const juce::String& name) {
+    return std::ranges::any_of(silverland::factoryPresets(), [&](const auto& preset) {
+        return legal(name).equalsIgnoreCase(juce::String::fromUTF8(preset.name));
+    });
 }
 
 bool PresetLibrary::exists(const juce::String& name) const {
-    return find(juce::File::createLegalFileName(name.trim())) >= 0;
+    // Windows finds the file whatever the case, which is what replacing it would do as well.
+    return m_folder.getChildFile(legal(name) + ".xml").existsAsFile();
 }
 
 bool PresetLibrary::isModified() const {
@@ -128,7 +133,7 @@ bool PresetLibrary::isModified() const {
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         const auto& spec = silverland::parameterSpecs[i];
         // A host gives values back with the precision of its own scale.
-        if (belongsToPresets(i) && std::abs(panel.values[i] - m_reference.values[i]) >
+        if (belongsToPresets(i) && std::abs(panel.values[i] - m_current.panel.values[i]) >
                                        0.0005f * (spec.maximum - spec.minimum))
             return true;
     }
@@ -142,15 +147,17 @@ void PresetLibrary::load(int index) {
         if (index < 0 || index >= static_cast<int>(m_presets.size()))
             return;
         preset = m_presets[static_cast<std::size_t>(index)];
-        m_currentName = preset.name;
-        m_reference = preset.panel;
+        m_current = {preset.name, preset.file, preset.panel};
     }
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         if (!belongsToPresets(i))
             continue;
         auto* parameter = m_parameters.getParameter(silverland::parameterSpecs[i].id);
+        const float value = parameter->convertTo0to1(preset.panel.values[i]);
+        if (value == parameter->getValue())
+            continue; // the host has nothing to learn, nor to undo
         parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(preset.panel.values[i]));
+        parameter->setValueNotifyingHost(value);
         parameter->endChangeGesture();
     }
 }
@@ -162,9 +169,7 @@ void PresetLibrary::step(int offset) {
 }
 
 bool PresetLibrary::canChangeCurrent() const {
-    const juce::ScopedLock lock(m_lock);
-    const int index = find(m_currentName);
-    return index >= 0 && !m_presets[static_cast<std::size_t>(index)].isFactory();
+    return currentIndex() >= static_cast<int>(silverland::factoryPresets().size());
 }
 
 juce::Result PresetLibrary::save() {
@@ -175,9 +180,12 @@ juce::Result PresetLibrary::save() {
 }
 
 juce::Result PresetLibrary::saveAs(const juce::String& name) {
-    const auto legalName = juce::File::createLegalFileName(name.trim());
+    const auto legalName = legal(name);
     if (legalName.isEmpty())
         return juce::Result::fail(juce::String::fromUTF8("Il faut un nom."));
+    if (isFactoryName(legalName))
+        return juce::Result::fail(juce::String::fromUTF8(
+            "Ce nom est celui d'un son fourni avec le plugin. Choisis-en un autre."));
     if (const auto result = m_folder.createDirectory(); result.failed())
         return result;
     const Panel panel = present();
@@ -185,10 +193,14 @@ juce::Result PresetLibrary::saveAs(const juce::String& name) {
     if (!writePanel(panel, file))
         return juce::Result::fail(juce::String::fromUTF8("Impossible d'écrire ") +
                                   file.getFullPathName());
-    scan();
+    refresh();
+
+    // The file keeps the case of its first name: the one on disk is the right one.
     const juce::ScopedLock lock(m_lock);
-    m_currentName = legalName;
-    m_reference = panel;
+    m_current = {legalName, file, panel};
+    for (const Preset& preset : m_presets)
+        if (!preset.isFactory() && preset.name.equalsIgnoreCase(legalName))
+            m_current = {preset.name, preset.file, panel};
     return juce::Result::ok();
 }
 
@@ -199,7 +211,7 @@ juce::Result PresetLibrary::remove() {
     const int index = currentIndex();
     if (!presets()[static_cast<std::size_t>(index)].file.moveToTrash())
         return juce::Result::fail(juce::String::fromUTF8("Impossible de supprimer ce fichier."));
-    scan();
+    refresh();
     load(std::min(index, static_cast<int>(presets().size()) - 1));
     return juce::Result::ok();
 }
@@ -207,13 +219,12 @@ juce::Result PresetLibrary::remove() {
 void PresetLibrary::recall(const juce::String& name) {
     const Panel now = present();
     const juce::ScopedLock lock(m_lock);
-    const int index = find(name);
-    if (index < 0) {
-        // The file was deleted since. Its name still says where the sound came from.
-        m_currentName = name;
-        m_reference = now;
-        return;
-    }
-    m_currentName = name;
-    m_reference = m_presets[static_cast<std::size_t>(index)].panel;
+    // Its file may have been deleted since, or the project may come from before the presets. What
+    // is heard is then the only reference.
+    m_current = {name.isNotEmpty() ? name : juce::String("Sans nom"), {}, now};
+    for (const Preset& preset : m_presets)
+        if (preset.name == name) {
+            m_current = {preset.name, preset.file, preset.panel};
+            return;
+        }
 }

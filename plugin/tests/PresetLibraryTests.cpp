@@ -59,7 +59,7 @@ TEST_CASE("the arrows go round the list") {
     CHECK(presets.currentIndex() == 0);
 }
 
-TEST_CASE("a sound is saved, found again by another window, changed and removed") {
+TEST_CASE("a sound is saved, found again by a new window, and changed") {
     Fixture fixture;
     auto& presets = fixture.plugin.presets();
     const auto factoryCount = presets.presets().size();
@@ -84,6 +84,73 @@ TEST_CASE("a sound is saved, found again by another window, changed and removed"
 
     CHECK(presets.exists(juce::String::fromUTF8("Mon crunch d'été")));
     CHECK(fixture.presetFolder.folder().getNumberOfChildFiles(juce::File::findFiles) == 1);
+}
+
+TEST_CASE("a sound of another window is seen, and never replaced without knowing") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    // Both are open before anything is saved.
+    const auto other = std::make_unique<PluginProcessor>(fixture.presetFolder.folder());
+    REQUIRE(other->presets().saveAs("Solo").wasOk());
+
+    CHECK(presets.exists("Solo"));
+    CHECK(presets.exists("solo")); // the same file for Windows
+    CHECK_FALSE(presets.exists("Sol"));
+    const auto before = presets.presets().size();
+    presets.refresh();
+    CHECK(presets.presets().size() == before + 1);
+}
+
+TEST_CASE("saving again in another case changes the same sound") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    REQUIRE(presets.saveAs("Son").wasOk());
+    const auto count = presets.presets().size();
+    set(fixture.plugin, Parameter::treble, 9.0f);
+    REQUIRE(presets.saveAs("son").wasOk());
+    CHECK(presets.presets().size() == count);
+    CHECK(presets.currentIndex() >= 0);
+    CHECK(presets.canChangeCurrent());
+    CHECK_FALSE(presets.isModified());
+}
+
+TEST_CASE("the names of the factory are taken") {
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    CHECK(presets.saveAs("Silverland").failed());
+    CHECK(presets.saveAs("SILVERLAND ").failed());
+    CHECK(presets.saveAs(juce::String::fromUTF8("Cathédrale")).failed());
+
+    // Even if the player puts such a file in the folder, each keeps to itself.
+    REQUIRE(presets.saveAs("Autre").wasOk());
+    REQUIRE(fixture.presetFolder.folder()
+                .getChildFile("Autre.xml")
+                .copyFileTo(fixture.presetFolder.folder().getChildFile("Silverland.xml")));
+    presets.refresh();
+    presets.load(0);
+    CHECK_FALSE(presets.canChangeCurrent());
+    CHECK(presets.save().failed());
+    presets.step(1);
+    CHECK(presets.currentIndex() == 1);
+}
+
+TEST_CASE("loading a sound only tells the host what changes") {
+    struct Counter final : juce::AudioProcessorListener {
+        int changes = 0;
+        void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {
+            ++changes;
+        }
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+    } counter;
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    fixture.plugin.addListener(&counter);
+    presets.load(0);
+    CHECK(counter.changes == 0);
+    presets.load(1);
+    CHECK(counter.changes > 0);
+    CHECK(counter.changes < static_cast<int>(silverland::parameterCount) - 5);
+    fixture.plugin.removeListener(&counter);
 }
 
 TEST_CASE("a name that no file can bear is made legal, an empty one is refused") {
@@ -130,4 +197,11 @@ TEST_CASE("a project remembers the name of its sound, even once the file is gone
     CHECK(std::abs(get(fixture.plugin, Parameter::bass) - 1.0f) < 0.001f);
     fixture.plugin.presets().step(1); // and the arrows still work
     CHECK(fixture.plugin.presets().currentIndex() >= 0);
+}
+
+TEST_CASE("a project without a sound still has a name to show") {
+    Fixture fixture;
+    fixture.plugin.presets().recall({});
+    CHECK(fixture.plugin.presets().currentName().isNotEmpty());
+    CHECK_FALSE(fixture.plugin.presets().isModified());
 }

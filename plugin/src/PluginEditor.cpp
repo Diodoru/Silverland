@@ -69,11 +69,9 @@ PluginEditor::PluginEditor(PluginProcessor& processor)
     addAndMakeVisible(m_stage);
     m_stage.setBounds(0, 0, scene::width, scene::height);
 
-    m_views[0] = std::make_unique<AmpView>(processor, *m_pictures);
-    m_views[1] = std::make_unique<CabView>(processor, *m_pictures);
-    m_views[2] = std::make_unique<RackView>(processor, *m_pictures);
-    for (auto& view : m_views)
-        m_stage.addChildComponent(*view);
+    // Where the focus goes when a question closes. Otherwise it would go to the first switch of the
+    // page, and the next press of Return would flip it.
+    m_stage.setWantsKeyboardFocus(true);
     m_stage.addAndMakeVisible(m_header);
     m_stage.addAndMakeVisible(*m_help);
     m_stage.addChildComponent(m_guide);
@@ -117,13 +115,26 @@ void PluginEditor::paint(juce::Graphics& graphics) {
 
 void PluginEditor::showPage(int page) {
     m_page = page;
+    auto& view = m_views[static_cast<std::size_t>(page)];
+    if (view == nullptr) {
+        // Built at the first visit, with its pictures.
+        if (page == 0)
+            view = std::make_unique<AmpView>(m_processor, *m_pictures);
+        else if (page == 1)
+            view = std::make_unique<CabView>(m_processor, *m_pictures);
+        else
+            view = std::make_unique<RackView>(m_processor, *m_pictures);
+        m_stage.addChildComponent(*view, 0);
+    }
     for (int i = 0; i < Header::pageCount; ++i)
-        m_views[static_cast<std::size_t>(i)]->setVisible(i == page);
+        if (m_views[static_cast<std::size_t>(i)] != nullptr)
+            m_views[static_cast<std::size_t>(i)]->setVisible(i == page);
     m_header.showPage(page);
 }
 
 void PluginEditor::showGuide() {
     m_guide.setVisible(true);
+    m_guide.toFront(true);
 }
 
 void PluginEditor::timerCallback() {
@@ -142,7 +153,7 @@ void PluginEditor::askWhereToSave() {
         presets.canChangeCurrent() ? presets.currentName()
                                    : presets.currentName() + juce::String::fromUTF8(" (à moi)"),
         [this](const juce::String& name) {
-            if (!m_processor.presets().exists(name)) {
+            if (!m_processor.presets().exists(name) || PresetLibrary::isFactoryName(name)) {
                 saveAs(name);
                 return;
             }
