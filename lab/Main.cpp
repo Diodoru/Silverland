@@ -366,6 +366,64 @@ void printSpectrum(const Settings& settings) {
     std::puts("");
 }
 
+/// Integrated loudness of a stereo sound, in LUFS (ITU-R BS.1770, with both gates).
+double loudness(const std::vector<float>& left, const std::vector<float>& right, double rate) {
+    const auto weighted = [&](const std::vector<float>& side) {
+        // The two filters of the standard: a shelf for the head, then a cut of the lowest octaves.
+        const double k1 = std::tan(std::numbers::pi * 1681.97 / rate);
+        const double high = std::pow(10.0, 3.99984 / 20);
+        const double band = std::pow(high, 0.499667);
+        const double scale1 = 1 + k1 / 0.707175 + k1 * k1;
+        const double k2 = std::tan(std::numbers::pi * 38.1355 / rate);
+        const double scale2 = 1 + k2 / 0.500327 + k2 * k2;
+        struct Filter {
+            double b0, b1, b2, a1, a2;
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            double process(double x) {
+                const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                x2 = std::exchange(x1, x);
+                y2 = std::exchange(y1, y);
+                return y;
+            }
+        };
+        Filter shelf{(high + band * k1 / 0.707175 + k1 * k1) / scale1,
+                     2 * (k1 * k1 - high) / scale1,
+                     (high - band * k1 / 0.707175 + k1 * k1) / scale1, 2 * (k1 * k1 - 1) / scale1,
+                     (1 - k1 / 0.707175 + k1 * k1) / scale1};
+        Filter cut{1, -2, 1, 2 * (k2 * k2 - 1) / scale2, (1 - k2 / 0.500327 + k2 * k2) / scale2};
+        std::vector<double> power(side.size());
+        for (std::size_t i = 0; i < side.size(); ++i) {
+            const double value = cut.process(shelf.process(static_cast<double>(side[i])));
+            power[i] = value * value;
+        }
+        return power;
+    };
+    const auto leftPower = weighted(left);
+    const auto rightPower = weighted(right);
+    const auto length = static_cast<std::size_t>(0.4 * rate);
+    std::vector<double> blocks;
+    for (std::size_t start = 0; start + length <= left.size(); start += length / 4) {
+        double sum = 0.0;
+        for (std::size_t i = start; i < start + length; ++i)
+            sum += leftPower[i] + rightPower[i];
+        blocks.push_back(sum / static_cast<double>(length));
+    }
+    const auto level = [](double power) {
+        return -0.691 + 10 * std::log10(std::max(power, 1e-12));
+    };
+    const auto average = [&](double gate) {
+        double sum = 0.0;
+        int count = 0;
+        for (const double block : blocks)
+            if (level(block) > gate) {
+                sum += block;
+                ++count;
+            }
+        return count == 0 ? 0.0 : sum / count;
+    };
+    return level(average(level(average(-70)) - 10));
+}
+
 /// Plays every factory preset on a guitar take, to bring them to the same loudness.
 void printPresets(const Settings& settings) {
     const auto take = readWav(settings.at("in"));
@@ -393,16 +451,13 @@ void printPresets(const Settings& settings) {
         const auto gain =
             static_cast<double>(silverland::decibelsToGain(panel[silverland::Parameter::output]));
         double peak = 0.0;
-        double energy = 0.0;
-        for (const auto* side : {&left, &right})
-            for (const float sample : *side) {
-                const double value = gain * static_cast<double>(sample);
-                peak = std::max(peak, std::abs(value));
-                energy += value * value;
+        for (auto* side : {&left, &right})
+            for (float& sample : *side) {
+                sample = static_cast<float>(gain * static_cast<double>(sample));
+                peak = std::max(peak, std::abs(static_cast<double>(sample)));
             }
-        std::printf("  %-8s %-24s peak %6.1f dBFS, rms %6.1f dBFS\n", preset.category, preset.name,
-                    decibels(peak),
-                    10 * std::log10(energy / (2 * static_cast<double>(left.size()))));
+        std::printf("  %-8s %-24s peak %6.1f dBFS, loudness %6.1f LUFS\n", preset.category,
+                    preset.name, decibels(peak), loudness(left, right, take.sampleRate));
     }
 }
 

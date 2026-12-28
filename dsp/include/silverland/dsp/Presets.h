@@ -23,8 +23,8 @@ struct FactoryPreset {
     [[nodiscard]] Panel panel() const;
 };
 
-/// All of them, by category. They are about as loud as each other: a louder one would always seem
-/// better.
+/// All of them, by category. They are as loud as each other within about 1 LU (`lab presets`): a
+/// louder one would always seem better.
 [[nodiscard]] std::span<const FactoryPreset> factoryPresets() noexcept;
 
 } // namespace silverland
