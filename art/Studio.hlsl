@@ -44,7 +44,7 @@ static const float PI = 3.14159265;
 
 // Materials.
 #define TABLE 1
-#define SLATS 2
+#define BLOCKS 2
 #define GLOW 3
 #define TOLEX 4
 #define PANEL 5
@@ -208,22 +208,45 @@ void addSwitch(inout float2 scene, float3 p, bool isUp, float s) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// The room: slats of walnut in front of a blue light, and a table of planks.
+// The room: a wall of walnut blocks, like the diffuser of a studio, and a table of planks. Weak warm
+// lamps are hidden in a few hollows of the wall, and behind some of the blocks.
 
 static const float tableTop = 30.0 / SCALE;
 static const float wallZ = -78;
+static const float blockSize = 5.6;
+
+float2 blockAt(float2 p) { return round(p / blockSize); }
+
+/// Between 0 and 1, by steps: the wall has five depths.
+float depthOf(float2 block) { return floor(5 * hash(float3(block, 4))) / 4; }
+
+/// A few of the deepest blocks are missing.
+bool isHollow(float2 block) {
+#if defined(SCENE_RACK)
+    // This one would light the name of another page, as if it were chosen.
+    if (all(block == float2(-1, 6)))
+        return false;
+#endif
+    return depthOf(block) == 0 && hash(float3(block, 8)) < 0.42;
+}
 
 void addRoom(inout float2 scene, float3 p) {
     add(scene, p.y - tableTop, TABLE);
     float wall = p.z - wallZ;
     if (wall > 8) {
-        add(scene, wall - 6, SLATS);
+        add(scene, wall - 6, BLOCKS);
         return;
     }
-    add(scene, wall, GLOW);
-    float period = 9.0;
-    float x = p.x - period * round(p.x / period);
-    add(scene, roundBox(float3(x, 0, p.z - wallZ - 3.5), float3(3.1, 500, 2.6), 0.25), SLATS);
+    add(scene, wall - 0.1, GLOW);
+    float2 block = blockAt(p.xy);
+    float2 q = p.xy - blockSize * block;
+    if (!isHollow(block)) {
+        float halfDepth = 0.15 + 2.8 * depthOf(block);
+        float side = blockSize / 2 - 0.11;
+        add(scene, roundBox(float3(q, wall - halfDepth), float3(side, side, halfDepth), 0.12), BLOCKS);
+    }
+    // The next block may be taller: never step over its edge.
+    scene.x = min(scene.x, blockSize / 2 - max(abs(q.x), abs(q.y)) + 0.05);
 }
 
 #if defined(SCENE_AMP)
@@ -959,21 +982,22 @@ Surface describe(float3 p, float material, float3 view) {
         s.roughness = 0.17 + 0.20 * fractal(p * float3(0.4, 1, 2.4));
         s.shine = 0.04;
         s.normal = normalize(n + 0.012 * float3(gaussian(), 0, gaussian()));
-    } else if (id == SLATS) {
-        float board = round(p.x / 9);
+    } else if (id == BLOCKS) {
+        float2 block = blockAt(p.xy);
+        float board = 7 * block.x + 13 * block.y;
         s.colour = wood(float3(p.y, p.x, p.z), float3(0.040, 0.016, 0.008),
                         float3(0.34, 0.155, 0.070), board);
         s.roughness = 0.38;
         s.shine = 0.04;
     } else if (id == GLOW) {
-        // The light hidden behind the slats comes from below and fades upwards.
-        float height = saturate((p.y - 5) / 75);
-        s.colour = 0.02;
-        // It is brightest along the edge of each slat.
-        float gap = abs(p.x - 9 * round(p.x / 9)) - 2.6;
-        s.glow = lerp(float3(0.08, 0.30, 1.0) * 2.6, float3(0.03, 0.08, 0.40) * 0.5,
-                      smoothstep(0, 1, height)) *
-                 (0.12 + 0.88 * exp(-1.6 * max(gap, 0))) * (0.55 + 0.45 * cos(p.x * 0.028));
+        // Seen in the hollows, whose lamp lies at the bottom, and between some of the blocks.
+        s.colour = 0.012;
+        float2 block = blockAt(p.xy);
+        float height = saturate(0.5 + p.y / blockSize - block.y);
+        // The same along a row: two hollows side by side are one.
+        float lamp = (0.10 + 0.56 * pow(1 - height, 2.2)) * (0.6 + 0.4 * hash(float3(block.y, 12, 5)));
+        float behind = 0.42 * smoothstep(0.40, 0.75, noise(float3(p.xy * 0.045 + 7, 3)));
+        s.glow = float3(1.0, 0.43, 0.13) * (isHollow(block) ? lamp : behind);
     } else if (id == TOLEX || id == LEATHER) {
         float size = id == TOLEX ? 5.2 : 9.0;
         float e = 0.012;
