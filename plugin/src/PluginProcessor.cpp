@@ -168,6 +168,8 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     m_cabinet.prepare(sampleRate, m_maximumBlockSize);
     m_echo.prepare(sampleRate);
     m_reverb.prepare(sampleRate);
+    for (auto& guard : m_effectGuards)
+        guard.prepare(sampleRate);
     m_output.prepare(sampleRate);
     m_wasBypassed = false;
 }
@@ -181,6 +183,8 @@ void PluginProcessor::reset() {
     m_cabinet.reset();
     m_echo.reset();
     m_reverb.reset();
+    for (auto& guard : m_effectGuards)
+        guard.reset();
     m_output.reset();
 }
 
@@ -252,6 +256,13 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
     m_echo.process(left, right);
     keepHighest(m_echoPeak, peakOf(left));
     m_reverb.process(left, right);
+    // Their loops would keep a broken value for ever.
+    const bool leftIsBroken = m_effectGuards[0].process(left);
+    const bool rightIsBroken = m_effectGuards[1].process(right);
+    if (leftIsBroken || rightIsBroken) {
+        m_echo.reset();
+        m_reverb.reset();
+    }
 
     for (std::size_t i = 0; i < left.size(); ++i) {
         const float gain = m_output.next();
@@ -294,8 +305,8 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     convert(state);
     m_parameters.replaceState(state);
     m_presets.recall(state[presetProperty].toString());
-    if (getActiveEditor() ==
-        nullptr) // an undo in the host must not lose the size of an open window
+    // An undo in the host must not lose the size of an open window.
+    if (getActiveEditor() == nullptr)
         editorWidth = static_cast<int>(state[editorWidthProperty]);
     m_cabinet.placeMicrophone(panel()[Parameter::microphonePosition]);
 }

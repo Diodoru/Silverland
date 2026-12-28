@@ -87,6 +87,7 @@ private:
     CabinetSlot m_cabinet;
     silverland::TapeEcho m_echo;
     silverland::StudioReverb m_reverb;
+    std::array<silverland::FaultGuard, 2> m_effectGuards;
     silverland::SmoothedGain m_output;
 
     int m_maximumBlockSize = 0;

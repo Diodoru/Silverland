@@ -87,7 +87,9 @@ Header::Header(PluginProcessor& processor)
           processor.parameters(), Parameter::inputTrim,
           "Niveau de la guitare. À 0 si la carte son est au gain minimal. Baisse-le si ça sature "
           "trop."),
-      m_output(processor.parameters(), Parameter::output, "Volume général. Ne change pas le son.") {
+      m_output(processor.parameters(), Parameter::output,
+               "Volume de ce son. Chacun a le sien : pour ton volume d'écoute, tourne celui du "
+               "casque.") {
     setInterceptsMouseClicks(false, true);
     setSize(scene::width, height);
 

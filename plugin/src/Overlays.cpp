@@ -164,8 +164,7 @@ void InputGuide::paint(juce::Graphics& graphics) {
     graphics.setColour(Theme::white.withAlpha(0.65f));
     graphics.setFont(Theme::text(14.5f));
     graphics.drawText(
-        juce::String::fromUTF8("La méthode de Neural DSP, appliquée à une Scarlett 2i2 4e "
-                               "génération. À faire une seule fois."),
+        juce::String::fromUTF8("Pour une Scarlett 2i2 4e génération. À faire une seule fois."),
         inside.removeFromTop(24), juce::Justification::centredLeft);
     inside.removeFromTop(12);
 
@@ -175,13 +174,13 @@ void InputGuide::paint(juce::Graphics& graphics) {
     };
     constexpr std::array<Step, 4> steps{{
         {"Allume INST sur l'entrée de la guitare",
-         "Le bouton de la Scarlett doit être allumé. Éteins Air, Auto et Safe."},
+         "Le bouton de la Scarlett doit être allumé. Éteins Air, Safe et Direct Monitor."},
         {"Mets le gain de la Scarlett au minimum",
          "Baisse-le autant qu'il peut, vers la gauche. L'ampli est calé sur ce niveau."},
         {"Laisse INPUT à 0 dB dans Silverland",
          "L'ampli reçoit alors la vraie tension de ta guitare, comme avec un câble."},
         {"Monte le volume de la guitare et joue le plus fort possible",
-         "Regarde le niveau ci-dessous. Rien ne doit passer au rouge."},
+         "Le niveau doit finir dans la zone bleue. Autour de -20, c'est normal."},
     }};
     for (std::size_t i = 0; i < steps.size(); ++i) {
         auto row = inside.removeFromTop(56);
@@ -218,13 +217,13 @@ void InputGuide::paint(juce::Graphics& graphics) {
     graphics.setColour(Theme::white.withAlpha(0.10f));
     graphics.fillRoundedRectangle(bar, 4.0f);
     graphics.setColour(Theme::ice.withAlpha(0.28f));
-    graphics.fillRect(bar.withLeft(place(-28)).withRight(place(-9)));
+    graphics.fillRect(bar.withLeft(place(-28)).withRight(place(-14)));
     graphics.setColour(m_hasClipped ? Theme::red : Theme::white);
     if (m_peak > -60)
         graphics.fillRoundedRectangle(bar.withRight(place(m_peak)).reduced(0, 6), 3.0f);
     graphics.setFont(Theme::text(12.5f));
     graphics.setColour(Theme::white.withAlpha(0.6f));
-    for (const int mark : {-60, -48, -36, -28, -18, -9, 0})
+    for (const int mark : {-60, -48, -36, -28, -20, -14, 0})
         graphics.drawText(juce::String(mark),
                           juce::Rectangle<float>(40, 16).withCentre(
                               {place(static_cast<float>(mark)), bar.getBottom() + 11}),
@@ -235,10 +234,10 @@ void InputGuide::paint(juce::Graphics& graphics) {
     if (m_hasClipped) {
         verdict = "La carte son sature : son gain n'est pas au minimum.";
         colour = Theme::red;
-    } else if (m_peak > -9) {
-        verdict = "Très fort. Si l'ampli sature trop, baisse INPUT.";
+    } else if (m_peak > -14) {
+        verdict = "Fort. Le gain de la Scarlett est-il au minimum ?";
     } else if (m_peak > -28) {
-        verdict = "Parfait, ne touche plus à rien.";
+        verdict = "C'est bon, ne touche plus à rien.";
         colour = Theme::ice;
     } else if (m_peak > -60) {
         verdict = "Un peu faible. INST est-il allumé ? Sinon, monte INPUT.";

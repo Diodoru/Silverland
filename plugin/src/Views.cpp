@@ -49,8 +49,7 @@ AmpView::AmpView(PluginProcessor& processor, Pictures& pictures) : View(pictures
         {Parameter::bass, "Graves. Baisse-les quand tu montes le Gain, pour rester ferme."},
         {Parameter::reverbSend, "Force envoyée dans les ressorts : la profondeur de la reverb."},
         {Parameter::reverbReturn, "Niveau de la reverb à ressorts. À zéro, elle est coupée."},
-        {Parameter::contour,
-         "Neutre à 5. À gauche, plus sombre et plus gras. À droite, plus clair."},
+        {Parameter::contour, "Neutre à 5. À gauche, moins d'aigus. À droite, moins de graves."},
         {Parameter::gain, "Saturation du préampli. Clean vers 3, du grain vers 5, crunch au-delà."},
         {Parameter::master, "Volume de l'ampli. Haut, les lampes de puissance saturent aussi."},
     }};
@@ -66,9 +65,10 @@ AmpView::AmpView(PluginProcessor& processor, Pictures& pictures) : View(pictures
     for (std::size_t i = 0; i < switches.size(); ++i)
         make<SceneSwitch>(state, switches[i].parameter, switches[i].help, pictures.ampOn(),
                           square({switchX[i], switchY}, 17));
-    make<SceneSwitch>(state, Parameter::dirty,
-                      "Fait saturer l'ampli plus tôt : crunch dès Gain 4, lead au-delà.",
-                      pictures.ampOn(), square(dirty, 25));
+    make<SceneSwitch>(
+        state, Parameter::dirty,
+        "Sature bien plus tôt et plus fort : crunch dès Gain 2, lead vers 5. Baisse OUTPUT avant.",
+        pictures.ampOn(), square(dirty, 25));
     constexpr const char* standbyHelp = "En bas, l'ampli est en veille : plus aucun son.";
     make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(standby, 25));
     make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(lamp, 14),
@@ -205,10 +205,11 @@ RackView::RackView(PluginProcessor& processor, Pictures& pictures)
         {Parameter::echoModulation,
          "Flottement de la bande : léger, il épaissit ; fort, il tangue."},
         {Parameter::echoMix, "Dose d'écho. Ta guitare garde son niveau jusqu'à 5."},
-        {Parameter::echoDrive, "Usure de la bande : chaque répétition sature un peu plus."},
+        {Parameter::echoDrive,
+         "Saturation de la bande : des répétitions plus chaudes et plus sales."},
         {Parameter::echoBass, "Graves des répétitions."},
         {Parameter::echoTreble, "Aigus des répétitions. Baisse-les pour les placer derrière toi."},
-        {Parameter::echoWidth, "Largeur en stéréo."},
+        {Parameter::echoWidth, "Largeur en stéréo. À zéro si tu écoutes sur un seul haut-parleur."},
     }};
     for (std::size_t i = 0; i < echo.size(); ++i)
         showValue(make<SceneKnob>(state, echo[i].parameter, echo[i].help, echoKnobX[i % 4],

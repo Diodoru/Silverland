@@ -163,20 +163,28 @@ TEST_CASE("the echo follows the tempo of the host when asked to") {
             return info;
         }
     } transport;
-    Fixture fixture;
-    fixture.plugin.setPlayHead(&transport);
-    set(fixture.plugin, Parameter::echoOn, 1.0f);
-    set(fixture.plugin, Parameter::echoTime, 460.0f);
-    render(fixture.plugin, silence(blockSize));
-    CHECK(fixture.plugin.tempo() == 120.0);
+    // 460 ms is not a note at this tempo. The closest one, 1/4, lasts 500 ms.
+    const auto play = [&](float milliseconds, bool isSynchronised) {
+        Fixture fixture;
+        fixture.plugin.setPlayHead(&transport);
+        set(fixture.plugin, Parameter::echoOn, 1.0f);
+        set(fixture.plugin, Parameter::echoTime, milliseconds);
+        set(fixture.plugin, Parameter::echoSync, isSynchronised ? 1.0f : 0.0f);
+        fixture.plugin.prepareToPlay(sampleRate, blockSize);
+        const auto sound = render(fixture.plugin, pluck(48000));
+        CHECK(fixture.plugin.tempo() == 120.0);
+        fixture.plugin.setPlayHead(nullptr);
+        return sound;
+    };
+    const auto synchronised = play(460.0f, true);
+    // Not to the bit: the knob rounds its 500 ms, the note does not.
+    CHECK(largestDifference(synchronised, play(500.0f, false)) < 0.001f * peak(synchronised));
+    CHECK(largestDifference(synchronised, play(460.0f, false)) > 0.01f * peak(synchronised));
 
     silverland::Panel panel;
     panel[Parameter::echoTime] = 460.0f;
-    CHECK(panel.echo(120.0).milliseconds == 460.0f);
     panel[Parameter::echoSync] = 1.0f;
-    CHECK(panel.echo(120.0).milliseconds == 500.0f);
-    CHECK(panel.echo(0.0).milliseconds == 460.0f);
-    fixture.plugin.setPlayHead(nullptr);
+    CHECK(panel.echo(0.0).milliseconds == 460.0f); // a host without a tempo
 }
 
 TEST_CASE("without echo nor studio reverb both sides are the same, with them they are not") {
@@ -190,24 +198,35 @@ TEST_CASE("without echo nor studio reverb both sides are the same, with them the
 }
 
 TEST_CASE("a mono output carries both sides") {
+    const auto openWide = [](PluginProcessor& plugin) {
+        openEverything(plugin);
+        set(plugin, Parameter::echoWidth, 10.0f);
+        set(plugin, Parameter::echoTime, 60.0f);
+        plugin.prepareToPlay(sampleRate, blockSize);
+    };
+    const auto input = pluck(blockSize * 40);
+    Fixture stereo;
+    openWide(stereo.plugin);
+    const auto both = renderStereo(stereo.plugin, input, [] { return blockSize; });
+
     Fixture fixture;
     const auto mono = juce::AudioChannelSet::mono();
     REQUIRE(fixture.plugin.setBusesLayout({{mono}, {mono}}));
-    openEverything(fixture.plugin);
-    set(fixture.plugin, Parameter::echoWidth, 10.0f);
-    set(fixture.plugin, Parameter::echoTime, 60.0f);
-    fixture.plugin.prepareToPlay(sampleRate, blockSize);
-    juce::AudioBuffer<float> buffer(1, blockSize);
+    openWide(fixture.plugin);
     juce::MidiBuffer midi;
-    float loudest = 0.0f;
-    const auto input = pluck(blockSize * 40);
+    std::vector<float> heard;
     for (int block = 0; block < 40; ++block) {
+        juce::AudioBuffer<float> buffer(1, blockSize);
         buffer.copyFrom(0, 0, input.data() + static_cast<std::ptrdiff_t>(block) * blockSize,
                         blockSize);
         fixture.plugin.processBlock(buffer, midi);
-        loudest = std::max(loudest, buffer.getMagnitude(0, blockSize));
+        heard.insert(heard.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
     }
-    CHECK(loudest > 0.01f);
+    std::vector<float> middle(both.left.size());
+    for (std::size_t i = 0; i < middle.size(); ++i)
+        middle[i] = (both.left[i] + both.right[i]) / 2;
+    CHECK(largestDifference(heard, middle) < 1.0e-6f);
+    CHECK(largestDifference(heard, both.left) > 0.01f * peak(heard)); // one side is not enough
 }
 
 // The filter is ours because the feedback loop lives in the core. JUCE's is an independent opinion
