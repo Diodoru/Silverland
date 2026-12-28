@@ -155,7 +155,7 @@ Header::Header(PluginProcessor& processor)
     };
     addAndMakeVisible(m_guideButton);
 
-    m_tunerButton.setButtonText("Accorder la guitare");
+    m_tunerButton.setButtonText("Tuner");
     m_tunerButton.setTooltip(juce::String::fromUTF8("Ouvre l'accordeur."));
     m_tunerButton.setBounds(scene::width - 300, 76, 150, 26);
     m_tunerButton.onClick = [this] {
