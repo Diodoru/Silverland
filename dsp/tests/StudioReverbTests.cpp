@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -267,20 +268,34 @@ TEST_CASE("the rooms are about as loud as each other") {
 }
 
 TEST_CASE("the longest tails stay bounded and die in the end") {
-    for (const auto mode : modes) {
-        CAPTURE(mode);
-        const auto reverb = make(open(mode, 12.0f), GENERATE(44100.0, 96000.0));
+    const double rate = GENERATE(44100.0, 96000.0);
+    CAPTURE(rate);
+    struct Tail {
+        float peak = 0.0f;
+        float rest = 0.0f;
+    };
+    const auto shake = [rate](ReverbMode mode) {
+        const auto reverb = make(open(mode, 12.0f), rate);
         std::minstd_rand random(2);
         // Every tail has settled after 3 s. The shimmer outlives its fader: it needs 14 s to fade.
         Sound loud(6.0);
         for (std::size_t i = 0; i < loud.left.size(); ++i)
             loud.left[i] = loud.right[i] = static_cast<float>(random()) / 1073741823.5f - 1.0f;
         reverb->process(loud.left, loud.right);
-        const float peak = loudest(loud.left);
-        CHECK(peak < 6.0f);
         Sound rest(16.0);
         reverb->process(rest.left, rest.right);
-        CHECK(loudest(std::span(rest.left).last(48000)) < 0.02f * peak);
+        return Tail{loudest(loud.left), loudest(std::span(rest.left).last(48000))};
+    };
+    // Side by side: each one takes a while.
+    std::vector<std::future<Tail>> tails;
+    tails.reserve(modes.size());
+    for (const auto mode : modes)
+        tails.push_back(std::async(std::launch::async, shake, mode));
+    for (std::size_t i = 0; i < modes.size(); ++i) {
+        CAPTURE(modes[i]);
+        const Tail tail = tails[i].get();
+        CHECK(tail.peak < 6.0f);
+        CHECK(tail.rest < 0.02f * tail.peak);
     }
 }
 
