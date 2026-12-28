@@ -8,7 +8,7 @@
 
 namespace silverland {
 
-/// The reverb tank: four springs between two transducers.
+/// The reverb tank of a guitar amplifier: four springs, heard by two pairs of ears.
 ///
 /// Along a spring the lows travel fast and the highs slowly, up to a frequency that never arrives.
 /// That is what turns a pick attack into its "drip". Each spring is a delay line there and back,
@@ -23,7 +23,11 @@ public:
     void prepare(double sampleRate);
     void reset() noexcept SILVERLAND_NONBLOCKING;
 
-    [[nodiscard]] float process(float input) noexcept SILVERLAND_NONBLOCKING;
+    /// Time to lose 60 dB, in the low mids. The highs always die first.
+    void setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING;
+
+    /// Left, then right.
+    [[nodiscard]] std::array<float, 2> process(float input) noexcept SILVERLAND_NONBLOCKING;
 
 private:
     static constexpr std::size_t springCount = 4;
@@ -61,8 +65,11 @@ private:
         float state1 = 0.0f, state2 = 0.0f;
         float process(float input) noexcept SILVERLAND_NONBLOCKING;
     };
-    std::array<Filter, 3> m_output{};
+    std::array<std::array<Filter, 3>, 2> m_output{};
     float m_damping = 0.0f;
+    Lanes m_kept{};
+    double m_sampleRate = 48000.0;
+    double m_decay = 3.5;
     Lanes m_dampingState{};
     Lanes m_returning{};
 };

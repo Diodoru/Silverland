@@ -3,6 +3,7 @@
 #include "silverland/dsp/DelayLine.h"
 #include "silverland/dsp/Realtime.h"
 #include "silverland/dsp/SmoothedGain.h"
+#include "silverland/dsp/SpringTank.h"
 
 #include <array>
 #include <cstddef>
@@ -10,7 +11,7 @@
 
 namespace silverland {
 
-enum class ReverbMode { room, plate, hall, shimmer };
+enum class ReverbMode { room, plate, hall, shimmer, spring };
 
 struct ReverbControls {
     bool on = false;
@@ -25,8 +26,9 @@ struct ReverbControls {
 /// The studio reverb, after the cabinet and in stereo. Eight delay lines feed one another through
 /// an orthogonal matrix, each losing what its length must lose (Jot and Chaigne 1991).
 ///
-/// The four rooms share this engine but nothing else: size, first reflections, density, brightness
-/// and movement are their own. The shimmer also sends the tail back one octave higher.
+/// The first four rooms share this engine but nothing else: size, first reflections, density,
+/// brightness and movement are their own. The shimmer also sends the tail back one octave higher.
+/// The spring is the reverb of the original amplifier, with a tank of its own.
 class StudioReverb {
 public:
     static constexpr float longestPreDelay = 250.0f;
@@ -70,6 +72,8 @@ private:
     void glide() noexcept SILVERLAND_NONBLOCKING;
     void setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING;
     void setCuts(double low, double high) noexcept SILVERLAND_NONBLOCKING;
+    std::array<float, 2> ring(std::array<float, 2> entering) noexcept SILVERLAND_NONBLOCKING;
+    std::array<float, 2> shake(std::array<float, 2> entering) noexcept SILVERLAND_NONBLOCKING;
     float octaveUp(float input) noexcept SILVERLAND_NONBLOCKING;
     double bestOffset(double from, double reference) const noexcept SILVERLAND_NONBLOCKING;
 
@@ -100,6 +104,9 @@ private:
     OnePole m_octaveLows;
     float m_octaveGain = 0.0f;
     float m_octaveSample = 0.0f;
+
+    SpringTank m_springs;
+    OnePole m_springLows;
 
     std::array<std::array<Cut, 2>, 2> m_cuts;
 

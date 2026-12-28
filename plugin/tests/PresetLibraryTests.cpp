@@ -119,7 +119,7 @@ TEST_CASE("the names of the factory are taken") {
     auto& presets = fixture.plugin.presets();
     CHECK(presets.saveAs("Silverland").failed());
     CHECK(presets.saveAs("SILVERLAND ").failed());
-    CHECK(presets.saveAs(juce::String::fromUTF8("Cathédrale")).failed());
+    CHECK(presets.saveAs("cathedral").failed());
 
     // Even if the player puts such a file in the folder, each keeps to itself.
     REQUIRE(presets.saveAs("Autre").wasOk());
@@ -204,4 +204,23 @@ TEST_CASE("a project without a sound still has a name to show") {
     fixture.plugin.presets().recall({});
     CHECK(fixture.plugin.presets().currentName().isNotEmpty());
     CHECK_FALSE(fixture.plugin.presets().isModified());
+}
+
+TEST_CASE("a sound saved by version 0.4 keeps its springs") {
+    TemporaryFolder folder;
+    REQUIRE(folder.folder().createDirectory().wasOk());
+    REQUIRE(
+        folder.folder()
+            .getChildFile("Ancien.xml")
+            .replaceWithText("<SilverlandPreset><Value id=\"volume\" value=\"4\"/>"
+                             "<Value id=\"dwell\" value=\"5\"/><Value id=\"reverb\" value=\"4\"/>"
+                             "<Value id=\"space_on\" value=\"0\"/></SilverlandPreset>"));
+    const juce::ScopedJuceInitialiser_GUI juce;
+    PluginProcessor plugin(folder.folder());
+    plugin.presets().load(static_cast<int>(silverland::factoryPresets().size()));
+    CHECK(plugin.presets().currentName() == "Ancien");
+    CHECK(get(plugin, Parameter::gain) == 4.0f);
+    CHECK(get(plugin, Parameter::spaceOn) == 1.0f);
+    CHECK(get(plugin, Parameter::spaceMode) == 4.0f);
+    CHECK(std::abs(get(plugin, Parameter::spaceMix) - 1.67f) < 0.02f);
 }

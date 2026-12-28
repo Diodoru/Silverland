@@ -4,6 +4,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <atomic>
 #include <vector>
 
 /// The sounds of the plugin: those that come with it, and those of the player, one file each.
@@ -36,6 +37,8 @@ public:
     [[nodiscard]] bool isModified() const;
 
     void load(int index);
+    /// True once after each load. For the audio thread, which then lets the former sound go.
+    [[nodiscard]] bool takeSoundChange() noexcept { return m_soundHasChanged.exchange(false); }
     /// The previous or the next one, going round at the ends.
     void step(int offset);
 
@@ -67,6 +70,7 @@ private:
     juce::AudioProcessorValueTreeState& m_parameters;
     const juce::File m_folder;
     /// Never held while the host is called.
+    std::atomic<bool> m_soundHasChanged{false};
     juce::CriticalSection m_lock;
     std::vector<Preset> m_presets;
     Reference m_current;

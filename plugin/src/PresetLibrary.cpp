@@ -31,8 +31,15 @@ std::optional<Panel> readPanel(const juce::File& file) {
     if (xml == nullptr || !xml->hasTagName(presetType))
         return std::nullopt;
     Panel panel;
+    float formerSend = 5.0f;
+    float formerReturn = 0.0f;
     for (const auto* child : xml->getChildWithTagNameIterator(valueType)) {
         const auto id = child->getStringAttribute(idProperty);
+        // Written by version 0.4.
+        if (id == "dwell")
+            formerSend = static_cast<float>(child->getDoubleAttribute(valueProperty));
+        if (id == "reverb")
+            formerReturn = static_cast<float>(child->getDoubleAttribute(valueProperty));
         for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
             const auto& spec = silverland::parameterSpecs[i];
             if (id == spec.id)
@@ -40,6 +47,7 @@ std::optional<Panel> readPanel(const juce::File& file) {
                     valueProperty, static_cast<double>(spec.defaultValue))));
         }
     }
+    panel.moveSpringsToTheRack(formerSend, formerReturn);
     return panel;
 }
 
@@ -149,17 +157,21 @@ void PresetLibrary::load(int index) {
         preset = m_presets[static_cast<std::size_t>(index)];
         m_current = {preset.name, preset.file, preset.panel};
     }
+    // Said twice: before the values start to move, and when they are all there. The sound may play
+    // in between.
+    m_soundHasChanged = true;
     for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
         if (!belongsToPresets(i))
             continue;
         auto* parameter = m_parameters.getParameter(silverland::parameterSpecs[i].id);
         const float value = parameter->convertTo0to1(preset.panel.values[i]);
-        if (value == parameter->getValue())
+        if (std::abs(value - parameter->getValue()) < 1.0e-6f)
             continue; // the host has nothing to learn, nor to undo
         parameter->beginChangeGesture();
         parameter->setValueNotifyingHost(value);
         parameter->endChangeGesture();
     }
+    m_soundHasChanged = true;
 }
 
 void PresetLibrary::step(int offset) {

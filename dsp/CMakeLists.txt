@@ -48,6 +48,7 @@ set(test_sources
     tests/ImpulseResponseTests.cpp
     tests/OversamplerTests.cpp
     tests/PanelTests.cpp
+    tests/PresetsTests.cpp
     tests/ParametersTests.cpp
     tests/PassiveNetworkTests.cpp
     tests/PowerStageTests.cpp

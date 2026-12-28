@@ -25,7 +25,6 @@ constexpr float notANumber = std::numeric_limits<float>::quiet_NaN();
 
 /// Everything on, so that nothing escapes the test.
 void openEverything(PluginProcessor& plugin) {
-    set(plugin, Parameter::reverbReturn, 5.0f);
     set(plugin, Parameter::echoOn, 1.0f);
     set(plugin, Parameter::echoMode, 2.0f);
     set(plugin, Parameter::spaceOn, 1.0f);
@@ -70,15 +69,16 @@ TEST_CASE("a fault in the input is silenced, never blasted, and the sound comes 
     CAPTURE(fault, rate);
 
     const auto input = pluck(static_cast<int>(rate));
+    // Without the reverb, whose tail remembers the interruption for as long as it lasts.
     Fixture healthy(rate);
-    set(healthy.plugin, Parameter::reverbReturn, 0.0f);
+    set(healthy.plugin, Parameter::spaceOn, 0.0f);
     healthy.plugin.prepareToPlay(rate, blockSize);
     const auto expected = render(healthy.plugin, input);
 
     auto faulty = input;
     faulty[9600] = fault;
     Fixture fixture(rate);
-    set(fixture.plugin, Parameter::reverbReturn, 0.0f);
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
     fixture.plugin.prepareToPlay(rate, blockSize);
     const auto output = render(fixture.plugin, faulty);
 
@@ -99,7 +99,7 @@ TEST_CASE("turning the input or the output does not click, and lands on the righ
     const auto parameter = GENERATE(Parameter::inputTrim, Parameter::output);
     Fixture fixture;
     set(fixture.plugin, Parameter::output, 0.0f);
-    set(fixture.plugin, Parameter::reverbReturn, 0.0f);
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
     fixture.plugin.prepareToPlay(sampleRate, blockSize);
     std::vector<float> note(19200);
     for (std::size_t i = 0; i < note.size(); ++i)
@@ -144,8 +144,75 @@ TEST_CASE("every control reaches the sound") {
     }
 }
 
+// The levels of the sounds are far apart. Without a silence in between, the tail of a loud one came
+// out at the level of a soft one, 12 dB too high.
+TEST_CASE("choosing another sound while playing lets go of the former one at once") {
+    const auto factory = silverland::factoryPresets();
+    Fixture fixture;
+    // A strong guitar: 450 mV, six strings.
+    std::vector<float> chord(24000);
+    for (std::size_t i = 0; i < chord.size(); ++i) {
+        const double time = static_cast<double>(i) / sampleRate;
+        double sum = 0.0;
+        for (const double hertz : {82.4, 123.5, 164.8, 196.0, 246.9, 329.6})
+            sum += std::sin(2 * juce::MathConstants<double>::pi * hertz * time);
+        chord[i] = static_cast<float>(0.103 * sum / 4.5 * std::exp(-2 * time));
+    }
+    int tried = 0;
+    for (std::size_t a = 0; a < factory.size(); ++a)
+        for (std::size_t b = 0; b < factory.size(); ++b) {
+            // The worst ones: from a sound that is turned down to one that is turned up.
+            if (factory[b].panel()[Parameter::output] - factory[a].panel()[Parameter::output] < 12)
+                continue;
+            ++tried;
+            CAPTURE(factory[a].name, factory[b].name);
+            fixture.plugin.presets().load(static_cast<int>(a));
+            fixture.plugin.prepareToPlay(sampleRate, blockSize);
+            const auto before = render(fixture.plugin, chord);
+            [[maybe_unused]] const auto levels = fixture.plugin.takeLevels();
+            fixture.plugin.presets().load(static_cast<int>(b));
+            const auto after = render(fixture.plugin, silence(24000));
+            CHECK_FALSE(fixture.plugin.takeLevels().outputClipped);
+            CHECK(peak(after) < 1.1f * peak(before));
+            CHECK(peak({after.begin() + 4800, after.end()}) < 1.0e-4f);
+            // And the new one plays. Not to the bit: its microphone is moved by the message thread,
+            // which does not run here.
+            const auto played = render(fixture.plugin, chord);
+            fixture.plugin.prepareToPlay(sampleRate, blockSize);
+            CHECK(peak(played) > 0.6f * peak(render(fixture.plugin, chord)));
+        }
+    CHECK(tried > 5);
+}
+
+// Version 0.4 failed this: the springs of the amplifier went on, and nothing in the rack stopped
+// them.
+TEST_CASE("with the echo and the reverb switched off, nothing rings after the note") {
+    Fixture fixture;
+    const auto count = silverland::factoryPresets().size();
+    for (std::size_t i = 0; i < count; ++i) {
+        CAPTURE(silverland::factoryPresets()[i].name);
+        fixture.plugin.presets().load(static_cast<int>(i));
+        set(fixture.plugin, Parameter::echoOn, 0.0f);
+        set(fixture.plugin, Parameter::spaceOn, 0.0f);
+        fixture.plugin.prepareToPlay(sampleRate, blockSize);
+        std::vector<float> note(24000, 0.0f);
+        for (std::size_t k = 0; k < 480; ++k)
+            note[k] = 0.05f * std::sin(static_cast<float>(k) * 0.08f);
+        const auto sound = renderStereo(fixture.plugin, note, [] { return blockSize; });
+        const auto energy = [&](std::size_t from, std::size_t to) {
+            double sum = 0.0;
+            for (std::size_t k = from; k < to; ++k)
+                sum += static_cast<double>(sound.left[k]) * static_cast<double>(sound.left[k]);
+            return sum;
+        };
+        CHECK(energy(4800, 24000) < 1.0e-6 * energy(0, 1920));
+        CHECK(sound.left == sound.right);
+    }
+}
+
 TEST_CASE("in standby the amplifier is silent, and it plays again after") {
     Fixture fixture;
+    set(fixture.plugin, Parameter::spaceOn, 0.0f); // in the rack, its tail rings to the end
     const auto input = pluck(24000);
     CHECK(peak(render(fixture.plugin, input)) > 0.01f);
     set(fixture.plugin, Parameter::play, 0.0f);
@@ -188,8 +255,10 @@ TEST_CASE("the echo follows the tempo of the host when asked to") {
     CHECK(panel.echo(0.0).milliseconds == 460.0f); // a host without a tempo
 }
 
-TEST_CASE("without echo nor studio reverb both sides are the same, with them they are not") {
+TEST_CASE("without echo nor reverb both sides are the same, with them they are not") {
     Fixture fixture;
+    set(fixture.plugin, Parameter::spaceOn, 0.0f);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
     const auto dry = renderStereo(fixture.plugin, pluck(24000), [] { return blockSize; });
     CHECK(dry.left == dry.right);
     openEverything(fixture.plugin);
@@ -356,6 +425,8 @@ TEST_CASE("processing does not allocate, whatever moves") {
                 .getParameter(description.id)
                 ->setValueNotifyingHost(share(random));
         }
+        if (block % 25 == 10) // the whole chain starts afresh
+            fixture.plugin.presets().load(block / 25 % 15);
         buffer.copyFrom(0, 0, pluck(blockSize).data(), blockSize);
 
         std::size_t allocations = 0;
@@ -482,7 +553,10 @@ TEST_CASE("a project of the former version opens with its amplifier settings") {
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     CHECK(std::abs(get(fixture.plugin, Parameter::gain) - 6.5f) < 0.001f);
     CHECK(std::abs(get(fixture.plugin, Parameter::treble) - 4.5f) < 0.001f);
-    CHECK(std::abs(get(fixture.plugin, Parameter::reverbReturn) - 3.0f) < 0.001f);
+    // Its springs are now in the rack.
+    CHECK(get(fixture.plugin, Parameter::spaceOn) == 1.0f);
+    CHECK(get(fixture.plugin, Parameter::spaceMode) == 4.0f);
+    CHECK(std::abs(get(fixture.plugin, Parameter::spaceMix) - 1.06f) < 0.02f);
     CHECK(get(fixture.plugin, Parameter::dirty) == 1.0f);
     CHECK(get(fixture.plugin, Parameter::play) == 1.0f);
     CHECK(get(fixture.plugin, Parameter::echoOn) == 0.0f);
@@ -492,8 +566,9 @@ TEST_CASE("a project of the former version opens with its amplifier settings") {
     fixture.plugin.getStateInformation(state);
     const auto xml =
         juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    CHECK(xml->getIntAttribute("stateVersion") == 2);
+    CHECK(xml->getIntAttribute("stateVersion") == 3);
     CHECK(xml->getChildByAttribute("id", "sag") == nullptr);
+    CHECK(xml->getChildByAttribute("id", "reverb") == nullptr);
 }
 
 // Proves the absence of data races only under ThreadSanitizer, in the Linux CI.
@@ -676,6 +751,7 @@ TEST_CASE("measure the load of the plugin", "[.][load]") {
     for (const double rate : {48000.0, 192000.0})
         for (const int length : {32, 128, 480}) {
             Fixture fixture(rate);
+            set(fixture.plugin, Parameter::spaceOn, 0.0f);
             for (const bool isFull : {false, true}) {
                 if (isFull)
                     openEverything(fixture.plugin);

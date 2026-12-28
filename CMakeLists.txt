@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(Silverland VERSION 0.4.0 LANGUAGES C CXX)
+project(Silverland VERSION 0.5.0 LANGUAGES C CXX)
 
 option(SILVERLAND_BUILD_PLUGIN "Build the JUCE plugin and its tests" ON)
 option(SILVERLAND_BUILD_ART "Build the tool that renders the pictures of the interface" OFF)

@@ -26,7 +26,7 @@ struct Room {
     float level;             // so that all rooms are about as loud
 };
 
-constexpr std::array<Room, 4> rooms{{
+constexpr std::array<Room, 5> rooms{{
     // Close walls: clear reflections first, then a short and dark tail.
     {0.42, 0.55, 0.60f, 0.75f, 0.45, 0.35, 0.00025, 0.0f, 0.48f},
     // A sheet of steel: dense at once, bright, no reflection.
@@ -35,6 +35,8 @@ constexpr std::array<Room, 4> rooms{{
     {1.35, 1.60, 0.66f, 0.35f, 1.60, 0.40, 0.00030, 0.0f, 0.90f},
     // A cloud with an octave floating above.
     {1.50, 1.90, 0.74f, 0.00f, 1.00, 0.55, 0.00060, 0.50f, 1.00f},
+    // The springs of the amplifier. Only the level counts: the tank has its own lines.
+    {1.00, 1.00, 0.00f, 0.00f, 1.00, 1.00, 0.00000, 0.0f, 0.74f},
 }};
 
 /// Mutually prime enough for the echoes never to line up.
@@ -57,6 +59,10 @@ constexpr std::array<Reflection, 8> reflections{{
 constexpr double largestSize = 1.5;
 constexpr double largestDiffuser = 1.9;
 constexpr double brightnessHertz = 4000.0;
+/// In front of the springs of an AB763: a 500 pF capacitor that keeps the lows out, or the tail
+/// would rumble, and a small tube that saturates when it is pushed.
+constexpr double springHertz = 318.0;
+constexpr float springDrive = 2.0f;
 constexpr double octaveWindowSeconds = 0.12;
 /// How far a head may move to fall in step with the other one: a period of the lowest note.
 constexpr double octaveSearchSeconds = 0.015;
@@ -102,6 +108,8 @@ void StudioReverb::prepare(double sampleRate) {
     m_octave.prepare(samples(octaveWindowSeconds + octaveSearchSeconds + 0.02));
     m_octaveTone.setFrequency(4500.0, sampleRate);
     m_octaveLows.setFrequency(250.0, sampleRate);
+    m_springs.prepare(sampleRate);
+    m_springLows.setFrequency(springHertz, sampleRate);
 
     m_preDelayCoefficient = 1 - std::exp(-1 / (0.05 * sampleRate));
     m_glideCoefficient = 1 - std::exp(-samplesPerControl / (glideSeconds * sampleRate));
@@ -140,6 +148,8 @@ void StudioReverb::empty() noexcept SILVERLAND_NONBLOCKING {
     m_octaveTone.reset();
     m_octaveLows.reset();
     m_octaveSample = 0.0f;
+    m_springs.reset();
+    m_springLows.reset();
     m_isEmpty = true;
 }
 
@@ -186,6 +196,7 @@ void StudioReverb::glide() noexcept SILVERLAND_NONBLOCKING {
 /// Each line loses 60 dB in the decay time, its highs sooner.
 void StudioReverb::setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING {
     m_decay = seconds;
+    m_springs.setDecay(seconds);
     const Room& room = roomOf(m_mode);
     const double cosine =
         std::cos(2 * std::numbers::pi * std::min(brightnessHertz / m_sampleRate, 0.45));
@@ -294,11 +305,63 @@ double StudioReverb::bestOffset(double from,
     return best;
 }
 
+/// One sample of the network of delay lines.
+std::array<float, 2>
+StudioReverb::ring(std::array<float, 2> entering) noexcept SILVERLAND_NONBLOCKING {
+    const Room& room = roomOf(m_mode);
+    const float matrixGain = 1 / std::sqrt(static_cast<float>(lineCount));
+    for (std::size_t side = 0; side < 2; ++side) {
+        entering[side] += m_octaveGain * m_octaveSample;
+        for (Diffuser& diffuser : m_diffusers[side])
+            entering[side] = diffuser.process(entering[side], room.diffusion);
+    }
+
+    Lines lines;
+    for (std::size_t k = 0; k < lineCount; ++k) {
+        Line& line = m_lines[k];
+        m_phases[k] += 2 * std::numbers::pi * movementHertz[k] / m_sampleRate;
+        if (m_phases[k] > 2 * std::numbers::pi)
+            m_phases[k] -= 2 * std::numbers::pi;
+        const double movement = room.movementSeconds * m_sampleRate * (1 + std::sin(m_phases[k]));
+        const float heard = line.delay.at(line.length + movement);
+        line.state = heard * line.gain * (1 - line.damping) + line.damping * line.state;
+        lines[k] = line.state;
+    }
+
+    // Signs chosen so that the two sides have nothing in common.
+    const float tailLeft = lines[0] - lines[2] + lines[4] - lines[6] + 0.5f * (lines[1] + lines[5]);
+    const float tailRight =
+        lines[1] - lines[3] + lines[5] - lines[7] + 0.5f * (lines[2] + lines[6]);
+
+    if (room.octave > 0.0f)
+        m_octaveSample =
+            m_octaveTone.low(m_octaveLows.high(std::tanh(octaveUp((tailLeft + tailRight) / 2))));
+
+    // The fast Walsh-Hadamard transform: every line feeds all the others and no energy is lost.
+    for (std::size_t span = 1; span < lineCount; span *= 2)
+        for (std::size_t start = 0; start < lineCount; start += 2 * span)
+            for (std::size_t k = start; k < start + span; ++k) {
+                const float a = lines[k];
+                const float b = lines[k + span];
+                lines[k] = a + b;
+                lines[k + span] = a - b;
+            }
+    for (std::size_t k = 0; k < lineCount; ++k)
+        m_lines[k].delay.write(matrixGain * lines[k] + entering[k % 2]);
+    return {0.35f * tailLeft, 0.35f * tailRight};
+}
+
+/// One sample of the springs.
+std::array<float, 2>
+StudioReverb::shake(std::array<float, 2> entering) noexcept SILVERLAND_NONBLOCKING {
+    const float played = m_springLows.high((entering[0] + entering[1]) / 2);
+    return m_springs.process(std::tanh(springDrive * played) / springDrive);
+}
+
 void StudioReverb::process(std::span<float> left,
                            std::span<float> right) noexcept SILVERLAND_NONBLOCKING {
     const double preDelay =
         static_cast<double>(m_controls.preDelayMilliseconds) / 1000 * m_sampleRate;
-    const float matrixGain = 1 / std::sqrt(static_cast<float>(lineCount));
 
     for (std::size_t i = 0; i < left.size(); ++i) {
         const float dry = m_dry.next();
@@ -341,56 +404,18 @@ void StudioReverb::process(std::span<float> left,
             firstRight *= room.reflections;
         }
 
-        std::array<float, 2> entering{m_preDelay[0].at(m_preDelaySamples + 1),
-                                      m_preDelay[1].at(m_preDelaySamples + 1)};
-        for (std::size_t side = 0; side < 2; ++side) {
-            entering[side] += m_octaveGain * m_octaveSample;
-            for (Diffuser& diffuser : m_diffusers[side])
-                entering[side] = diffuser.process(entering[side], room.diffusion);
-        }
-
-        Lines lines;
-        for (std::size_t k = 0; k < lineCount; ++k) {
-            Line& line = m_lines[k];
-            m_phases[k] += 2 * std::numbers::pi * movementHertz[k] / m_sampleRate;
-            if (m_phases[k] > 2 * std::numbers::pi)
-                m_phases[k] -= 2 * std::numbers::pi;
-            const double movement =
-                room.movementSeconds * m_sampleRate * (1 + std::sin(m_phases[k]));
-            const float heard = line.delay.at(line.length + movement);
-            line.state = heard * line.gain * (1 - line.damping) + line.damping * line.state;
-            lines[k] = line.state;
-        }
-
-        // Signs chosen so that the two sides have nothing in common.
-        const float tailLeft =
-            lines[0] - lines[2] + lines[4] - lines[6] + 0.5f * (lines[1] + lines[5]);
-        const float tailRight =
-            lines[1] - lines[3] + lines[5] - lines[7] + 0.5f * (lines[2] + lines[6]);
-
-        if (room.octave > 0.0f)
-            m_octaveSample = m_octaveTone.low(
-                m_octaveLows.high(std::tanh(octaveUp((tailLeft + tailRight) / 2))));
-
-        // The fast Walsh-Hadamard transform: every line feeds all the others and no energy is lost.
-        for (std::size_t span = 1; span < lineCount; span *= 2)
-            for (std::size_t start = 0; start < lineCount; start += 2 * span)
-                for (std::size_t k = start; k < start + span; ++k) {
-                    const float a = lines[k];
-                    const float b = lines[k + span];
-                    lines[k] = a + b;
-                    lines[k + span] = a - b;
-                }
-        for (std::size_t k = 0; k < lineCount; ++k)
-            m_lines[k].delay.write(matrixGain * lines[k] + entering[k % 2]);
+        const std::array<float, 2> entering{m_preDelay[0].at(m_preDelaySamples + 1),
+                                            m_preDelay[1].at(m_preDelaySamples + 1)};
+        const auto [tailLeft, tailRight] =
+            m_mode == ReverbMode::spring ? shake(entering) : ring(entering);
 
         const auto cut = [&](std::size_t side, float sample) {
             auto& [low, high] = m_cuts[side];
             return static_cast<float>(high.process(low.process(static_cast<double>(sample))));
         };
         const float gain = wet * door * m_level;
-        left[i] = dry * left[i] + gain * cut(0, 0.35f * tailLeft + firstLeft);
-        right[i] = dry * right[i] + gain * cut(1, 0.35f * tailRight + firstRight);
+        left[i] = dry * left[i] + gain * cut(0, tailLeft + firstLeft);
+        right[i] = dry * right[i] + gain * cut(1, tailRight + firstRight);
     }
 }
 

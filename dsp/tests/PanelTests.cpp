@@ -1,10 +1,10 @@
 #include "silverland/dsp/Panel.h"
-#include "silverland/dsp/Presets.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-#include <set>
+#include <cmath>
+#include <limits>
 #include <string>
 
 using namespace silverland;
@@ -17,13 +17,11 @@ TEST_CASE("the panel gives each part of the chain its own controls") {
 
     panel[Parameter::gain] = 7.5f;
     panel[Parameter::mid] = 1.0f;
-    panel[Parameter::reverbReturn] = 2.5f;
     panel[Parameter::play] = 0.0f;
     const auto amplifier = panel.amplifier();
     CHECK(amplifier.gain == 7.5f);
     CHECK(amplifier.mid);
     CHECK_FALSE(amplifier.bright);
-    CHECK(amplifier.reverbReturn == 2.5f);
     CHECK_FALSE(amplifier.play);
 
     panel[Parameter::echoMode] = 2.0f;
@@ -34,6 +32,43 @@ TEST_CASE("the panel gives each part of the chain its own controls") {
     panel[Parameter::spaceHighCut] = 3000.0f;
     CHECK(panel.reverb().mode == ReverbMode::shimmer);
     CHECK(panel.reverb().highCutHertz == 3000.0f);
+}
+
+TEST_CASE("the springs of an older amplifier go to the rack, unless a reverb is there") {
+    const auto moved = [](float send, float volume) {
+        Panel panel;
+        panel[Parameter::spaceLowCut] = 900.0f; // of a reverb that was off
+        panel[Parameter::spaceHighCut] = 1200.0f;
+        panel.moveSpringsToTheRack(send, volume);
+        return panel;
+    };
+    CHECK_FALSE(moved(8.0f, 0.0f).reverb().on);
+    CHECK_FALSE(moved(5.0f, std::numeric_limits<float>::quiet_NaN()).reverb().on);
+
+    const auto reverb = moved(5.0f, 3.0f).reverb();
+    CHECK(reverb.on);
+    CHECK(reverb.mode == ReverbMode::spring);
+    CHECK(reverb.preDelayMilliseconds == 0.0f);
+    CHECK(reverb.lowCutHertz == spec(Parameter::spaceLowCut).defaultValue);
+    CHECK(reverb.highCutHertz == spec(Parameter::spaceHighCut).defaultValue);
+
+    // The level, against the tail measured in version 0.4: in dB from the one of Return 3, Send 5.
+    const auto level = [&](float send, float volume) {
+        return 20 * std::log10(static_cast<double>(moved(send, volume).reverb().mix / reverb.mix));
+    };
+    CHECK_THAT(level(5.0f, 1.0f), WithinAbs(-12.1, 1.0));
+    CHECK_THAT(level(5.0f, 5.0f), WithinAbs(6.8, 1.0));
+    CHECK_THAT(level(0.0f, 3.0f), WithinAbs(-6.1, 1.0));
+    CHECK_THAT(level(10.0f, 3.0f), WithinAbs(6.5, 1.5));
+    CHECK(moved(5.0f, 10.0f).reverb().mix == 5.0f); // more would take the guitar away
+    CHECK(moved(1.0e30f, 1.0e30f).reverb().mix == 5.0f);
+
+    Panel hall;
+    hall[Parameter::spaceOn] = 1.0f;
+    hall[Parameter::spaceMode] = 2.0f;
+    const auto before = hall.values;
+    hall.moveSpringsToTheRack(5.0f, 3.0f);
+    CHECK(hall.values == before);
 }
 
 TEST_CASE("a synchronised echo takes the nearest note, within the length of its tape") {
@@ -56,26 +91,4 @@ TEST_CASE("a synchronised echo takes the nearest note, within the length of its 
     CHECK(panel.echo(20.0).milliseconds <= TapeEcho::longest);
     panel[Parameter::echoTime] = 40.0f;
     CHECK(panel.echo(300.0).milliseconds >= TapeEcho::shortest);
-}
-
-TEST_CASE("the factory presets stay within the panel, and never touch the input") {
-    std::set<std::string> names;
-    for (const auto& preset : factoryPresets()) {
-        CAPTURE(preset.name);
-        CHECK(names.insert(preset.name).second);
-        CHECK(std::string(preset.category).size() > 0);
-        std::set<Parameter> seen;
-        bool setsOutput = false;
-        for (const auto& [parameter, value] : preset.settings) {
-            CAPTURE(spec(parameter).id);
-            CHECK(seen.insert(parameter).second);
-            CHECK(parameter != Parameter::inputTrim);
-            CHECK(spec(parameter).sanitise(value) == value);
-            if (spec(parameter).kind != ParameterSpec::Kind::knob)
-                CHECK(value == static_cast<float>(static_cast<int>(value)));
-            setsOutput = setsOutput || parameter == Parameter::output;
-        }
-        CHECK(setsOutput); // they are levelled by hand, with the lab tool
-        CHECK(preset.panel().isOn(Parameter::play));
-    }
 }

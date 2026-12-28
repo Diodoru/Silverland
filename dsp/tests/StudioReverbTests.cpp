@@ -24,8 +24,8 @@ struct Sound {
     std::vector<float> left, right;
 };
 
-constexpr std::array<ReverbMode, 4> modes{ReverbMode::room, ReverbMode::plate, ReverbMode::hall,
-                                          ReverbMode::shimmer};
+constexpr std::array modes{ReverbMode::room, ReverbMode::plate, ReverbMode::hall,
+                           ReverbMode::shimmer, ReverbMode::spring};
 
 ReverbControls open(ReverbMode mode, float decay) {
     return {.on = true,
@@ -88,7 +88,8 @@ TEST_CASE("a switched off reverb changes nothing at all") {
 
 /// Not the shimmer: its octave keeps feeding the tail, which lasts longer than the control says.
 TEST_CASE("the tail lasts what the control says, at every rate") {
-    const auto mode = GENERATE(ReverbMode::room, ReverbMode::plate, ReverbMode::hall);
+    const auto mode =
+        GENERATE(ReverbMode::room, ReverbMode::plate, ReverbMode::hall, ReverbMode::spring);
     const float decay = GENERATE(1.0f, 4.0f);
     const double rate = GENERATE(44100.0, 96000.0);
     CAPTURE(mode, decay, rate);
@@ -270,13 +271,14 @@ TEST_CASE("the longest tails stay bounded and die in the end") {
         CAPTURE(mode);
         const auto reverb = make(open(mode, 12.0f), GENERATE(44100.0, 96000.0));
         std::minstd_rand random(2);
-        Sound loud(20.0);
+        // Every tail has settled after 3 s. The shimmer outlives its fader: it needs 14 s to fade.
+        Sound loud(6.0);
         for (std::size_t i = 0; i < loud.left.size(); ++i)
             loud.left[i] = loud.right[i] = static_cast<float>(random()) / 1073741823.5f - 1.0f;
         reverb->process(loud.left, loud.right);
         const float peak = loudest(loud.left);
         CHECK(peak < 6.0f);
-        Sound rest(20.0);
+        Sound rest(16.0);
         reverb->process(rest.left, rest.right);
         CHECK(loudest(std::span(rest.left).last(48000)) < 0.02f * peak);
     }
@@ -333,7 +335,7 @@ TEST_CASE("changing rooms, or closing the door, is silent and forgets the former
 // A click is a sudden bend of the wave: its second difference. The tone alone makes 0.0002.
 TEST_CASE("no control of the reverb clicks, even when a preset makes it jump") {
     constexpr ReverbControls base{.on = true, .mode = ReverbMode::plate, .mix = 3.0f};
-    std::vector<ReverbControls> others(10, base);
+    std::vector<ReverbControls> others(11, base);
     others[0].highCutHertz = 1000.0f;
     others[1].highCutHertz = 16000.0f;
     others[2].lowCutHertz = 1000.0f;
@@ -344,6 +346,7 @@ TEST_CASE("no control of the reverb clicks, even when a preset makes it jump") {
     others[7].mode = ReverbMode::hall;
     others[8].on = false;
     others[9].mix = 10.0f;
+    others[10].mode = ReverbMode::spring;
     for (std::size_t i = 0; i < others.size(); ++i)
         for (const bool isBack : {false, true}) {
             CAPTURE(i, isBack);
@@ -384,8 +387,10 @@ TEST_CASE("the decay answers while the tail rings") {
 }
 
 TEST_CASE("the reverb waits for the pre-delay") {
-    const auto start = [](float preDelay) {
-        auto controls = open(ReverbMode::plate, 2.0f);
+    const auto mode = GENERATE(ReverbMode::plate, ReverbMode::spring);
+    CAPTURE(mode);
+    const auto start = [mode](float preDelay) {
+        auto controls = open(mode, 2.0f);
         controls.preDelayMilliseconds = preDelay;
         const auto response = impulseResponse(controls, 0.5);
         const float threshold = 0.05f * loudest(std::span(response.left).subspan(1));
@@ -437,4 +442,73 @@ TEST_CASE("a value that is not a number leaves the reverb with a reset") {
     fresh->process(reference.left, reference.right);
     CHECK(after.left == reference.left);
     CHECK(after.right == reference.right);
+}
+
+TEST_CASE("the springs drip after a silence, and the fader sets how long they shake") {
+    const auto response = impulseResponse(open(ReverbMode::spring, 2.5f), 1.5);
+    // The time to travel along the first of them, then nothing before the return of the wave.
+    CHECK(loudest(std::span(response.left).subspan(1, 1500)) == 0.0f);
+    CHECK(loudest(std::span(response.left).subspan(1500, 2400)) > 0.01f);
+    CHECK(decayAt(response.left, 3000) < 0.8 * decayAt(response.left, 500));
+
+    const auto tail = [](float decay) {
+        const auto sound = impulseResponse(open(ReverbMode::spring, decay), 1.5);
+        return decibels(energy(sound.left, 1.0, 1.5));
+    };
+    CHECK(tail(6.0f) > tail(1.0f) + 25);
+}
+
+TEST_CASE("the springs hear both sides, and not the lows") {
+    const auto play = [](double hertz, float left, float right) {
+        const auto reverb = make(open(ReverbMode::spring, 2.5f));
+        Sound sound(1.0);
+        for (std::size_t i = 0; i < sound.left.size(); ++i) {
+            const auto wave = static_cast<float>(
+                0.1 * std::sin(2 * std::numbers::pi * hertz * static_cast<double>(i) / 48000));
+            sound.left[i] = left * wave;
+            sound.right[i] = right * wave;
+        }
+        reverb->process(sound.left, sound.right);
+        return decibels(energy(sound.left, 0.2, 1.0) + energy(sound.right, 0.2, 1.0));
+    };
+    // The mix of `open` leaves nothing of the dry sound.
+    CHECK(std::abs(play(500.0, 1.0f, 0.0f) - play(500.0, 0.0f, 1.0f)) < 0.1);
+    CHECK(play(500.0, 0.0f, 1.0f) > -30.0);
+    CHECK(play(50.0, 1.0f, 1.0f) < play(500.0, 1.0f, 1.0f) - 10);
+}
+
+TEST_CASE("whatever closes a reverb, nothing of its tail comes back") {
+    const auto mode = GENERATE(ReverbMode::room, ReverbMode::plate, ReverbMode::hall,
+                               ReverbMode::shimmer, ReverbMode::spring);
+    const bool isSwitchedOff = GENERATE(true, false); // or another mode is chosen
+    CAPTURE(mode, isSwitchedOff);
+    const auto controls = open(mode, 8.0f);
+    const auto reverb = make(controls);
+    Sound note(0.5);
+    for (std::size_t i = 0; i < note.left.size(); ++i)
+        note.left[i] = note.right[i] = 0.3f * std::sin(static_cast<float>(i) * 0.06f);
+    reverb->process(note.left, note.right);
+    CHECK(loudest(std::span(note.left).last(4800)) > 0.01f);
+
+    auto closed = controls;
+    if (isSwitchedOff)
+        closed.on = false;
+    else
+        closed.mode = mode == ReverbMode::hall ? ReverbMode::plate : ReverbMode::hall;
+    reverb->setControls(closed);
+    Sound rest(0.3);
+    reverb->process(rest.left, rest.right);
+    CHECK(loudest(std::span(rest.left).last(4800)) < 1.0e-6f);
+
+    reverb->setControls(controls);
+    Sound again(0.5);
+    reverb->process(again.left, again.right);
+    CHECK(loudest(again.left) < 1.0e-6f);
+    CHECK(loudest(again.right) < 1.0e-6f);
+
+    // And it is still a reverb.
+    Sound later(0.5);
+    later.left[0] = later.right[0] = 1.0f;
+    reverb->process(later.left, later.right);
+    CHECK(loudest(std::span(later.left).subspan(1)) > 0.01f);
 }

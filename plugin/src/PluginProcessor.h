@@ -74,6 +74,7 @@ private:
     silverland::Panel panel() const noexcept;
     void timerCallback() override;
     void updateControls() noexcept;
+    void raiseCurtain() noexcept;
     void processStereo(std::span<float> left, std::span<float> right) noexcept;
 
     juce::AudioProcessorValueTreeState m_parameters;
@@ -88,6 +89,11 @@ private:
     silverland::TapeEcho m_echo;
     silverland::StudioReverb m_reverb;
     std::array<silverland::FaultGuard, 2> m_effectGuards;
+    /// Falls while another sound is being chosen. Behind it the whole chain starts afresh: the tail
+    /// and the levels of the two sounds never mix.
+    silverland::SmoothedGain m_curtain;
+    float m_curtainGain = 1.0f;
+    bool m_soundIsChanging = false;
     silverland::SmoothedGain m_output;
 
     int m_maximumBlockSize = 0;

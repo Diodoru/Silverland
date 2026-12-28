@@ -44,8 +44,6 @@ AmplifierControls controlsFrom(const Settings& settings) {
             .bright = toggle("bright"),
             .mid = toggle("mid"),
             .deep = toggle("deep"),
-            .reverbSend = number(settings, "send", defaults.reverbSend),
-            .reverbReturn = number(settings, "return", defaults.reverbReturn),
             .contour = number(settings, "contour", defaults.contour),
             .dirty = toggle("dirty"),
             .gain = number(settings, "gain", defaults.gain),
@@ -208,25 +206,14 @@ void printAliasing(Amplifier& amplifier) {
     }
 }
 
-/// The reverb alone: what the amplifier plays with it, minus what it plays without. The signal is
-/// small enough for the rest to be linear.
-void printReverb(AmplifierControls controls) {
+/// Each reverb of the rack alone: noise, then silence.
+void printReverb(const Settings& settings) {
     constexpr auto second = static_cast<std::size_t>(sampleRate);
     std::vector<float> input(6 * second, 0.0f);
     std::minstd_rand random(1);
     for (std::size_t i = 0; i < 2 * second; ++i)
-        input[i] = 2.0e-4f * (static_cast<float>(random()) / 1073741823.5f - 1.0f);
+        input[i] = 0.1f * (static_cast<float>(random()) / 1073741823.5f - 1.0f);
 
-    const auto play = [&](float reverb) {
-        controls.reverbReturn = reverb;
-        Amplifier amplifier;
-        amplifier.setControls(controls);
-        amplifier.reset();
-        auto samples = input;
-        amplifier.process(samples);
-        return samples;
-    };
-    const auto dry = play(0.0f);
     const auto level = [](const std::vector<double>& samples, std::size_t from,
                           std::size_t length) {
         double sum = 0.0;
@@ -234,45 +221,51 @@ void printReverb(AmplifierControls controls) {
             sum += samples[i] * samples[i];
         return 10 * std::log10(std::max(sum / static_cast<double>(length), 1.0e-30));
     };
-    const auto band = [](const std::vector<double>& samples, double frequency) {
+    const auto band = [](std::vector<double> samples, double frequency) {
         const double angle = 2 * std::numbers::pi * frequency / sampleRate;
-        const double alpha = std::sin(angle) / (2 * 1.41);
-        std::vector<double> result(samples.size());
-        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
-        for (std::size_t i = 0; i < samples.size(); ++i) {
-            const double y =
-                (alpha * (samples[i] - x2) + 2 * std::cos(angle) * y1 - (1 - alpha) * y2) /
-                (1 + alpha);
-            x2 = std::exchange(x1, samples[i]);
-            y2 = std::exchange(y1, y);
-            result[i] = y;
+        const double alpha = std::sin(angle) / 4;
+        for (int pass = 0; pass < 3; ++pass) {
+            double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+            for (double& sample : samples) {
+                const double y =
+                    (alpha * (sample - x2) + 2 * std::cos(angle) * y1 - (1 - alpha) * y2) /
+                    (1 + alpha);
+                x2 = std::exchange(x1, sample);
+                y2 = std::exchange(y1, y);
+                sample = y;
+            }
         }
-        return result;
+        return samples;
     };
 
-    const std::vector<double> dryVolts(dry.begin(), dry.end());
-    std::puts("  reverb | level against the dry sound, dB, by band");
-    for (const float knob : {2.0f, 4.0f, 6.0f, 8.0f, 10.0f}) {
-        const auto wetToo = play(knob);
-        std::vector<double> wet(wetToo.size());
+    constexpr std::array<double, 5> bands{250.0, 500.0, 1000.0, 2000.0, 4000.0};
+    const std::vector<double> dry(input.begin(), input.end());
+    std::puts("  by band: level against the dry sound in dB / decay time in s");
+    for (std::size_t mode = 0; mode < silverland::spaceModeNames.size(); ++mode) {
+        silverland::ReverbControls controls;
+        controls.on = true;
+        controls.mode = static_cast<silverland::ReverbMode>(mode);
+        controls.decaySeconds = number(settings, "decay", controls.decaySeconds);
+        controls.mix = 5.0f; // as loud as it gets, with the dry sound untouched
+        const auto reverb = std::make_unique<silverland::StudioReverb>();
+        reverb->setControls(controls);
+        reverb->prepare(sampleRate);
+        auto left = input;
+        auto right = input;
+        reverb->process(left, right);
+        std::vector<double> wet(left.size());
         for (std::size_t i = 0; i < wet.size(); ++i)
-            wet[i] = static_cast<double>(wetToo[i]) - static_cast<double>(dry[i]);
-        std::printf("  %6.0f | %6.1f", static_cast<double>(knob),
-                    level(wet, second, second) - level(dryVolts, second, second));
-        for (const double frequency : {125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0})
-            std::printf(" | %4.0f:%6.1f", frequency,
-                        level(band(wet, frequency), second, second) -
-                            level(band(dryVolts, frequency), second, second));
-        std::puts("");
-        if (knob < 10.0f)
-            continue;
-        std::printf("  decay time (60 dB)  ");
-        for (const double frequency : {125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0}) {
+            wet[i] = static_cast<double>(left[i]) - dry[i];
+
+        std::printf("  %-8s", silverland::spaceModeNames[mode]);
+        for (const double frequency : bands) {
             const auto filtered = band(wet, frequency);
-            constexpr std::size_t window = second / 5;
-            const double start = level(filtered, 2 * second + second / 10, window);
-            const double end = level(filtered, 2 * second + second / 10 + second, window);
-            std::printf(" | %4.0f:%4.1f s", frequency, 60 / (start - end));
+            const double start = level(filtered, 2 * second + second / 10, second / 5);
+            const double end = level(filtered, 2 * second + 6 * second / 10, second / 5);
+            std::printf(" | %4.0f: %6.1f / %4.1f", frequency,
+                        level(filtered, second, second) -
+                            level(band(dry, frequency), second, second),
+                        30 / (start - end));
         }
         std::puts("");
     }
@@ -511,7 +504,7 @@ int main(int argc, char** argv) {
         } else if (command == "aliasing") {
             printAliasing(amplifier);
         } else if (command == "reverb") {
-            printReverb(controlsFrom(settings));
+            printReverb(settings);
         } else if (command == "presets" && settings.contains("in")) {
             printPresets(settings);
         } else if (command == "cabinet") {
@@ -530,7 +523,7 @@ int main(int argc, char** argv) {
                       "  presets in=di.wav\n"
                       "  spectrum in=file.wav [from=seconds] [to=seconds]\n"
                       "  render in=di.wav out=amp.wav [trim=dB] [cabinet=0]\n"
-                      "Front panel, 0 to 10: treble middle bass send return contour gain master\n"
+                      "Front panel, 0 to 10: treble middle bass contour gain master\n"
                       "Switches, 0 or 1: bright mid deep dirty\n"
                       "Microphone, 0 to 10: position");
             return 1;

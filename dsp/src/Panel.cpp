@@ -30,6 +30,24 @@ const NoteLength& closestNote(float milliseconds,
     });
 }
 
+void Panel::moveSpringsToTheRack(float formerSend, float formerReturn) noexcept {
+    Panel& panel = *this;
+    if (!(formerReturn > 0.0f) || isOn(Parameter::spaceOn))
+        return;
+    const float send = spec(Parameter::spaceMix).sanitise(formerSend);
+    const float volume = spec(Parameter::spaceMix).sanitise(formerReturn);
+    for (const Parameter parameter : {Parameter::spaceLowCut, Parameter::spaceHighCut})
+        panel[parameter] = spec(parameter).defaultValue;
+    panel[Parameter::spaceOn] = 1.0f;
+    panel[Parameter::spaceMode] = static_cast<float>(ReverbMode::spring);
+    panel[Parameter::spacePreDelay] = 0.0f;
+    panel[Parameter::spaceDecay] = 3.5f;
+    // The taper of the former knob, and the share of the send that was heard. Above half way the
+    // mix would take the guitar away, which the former reverb never did.
+    const float taper = (std::pow(16.0f, volume / 10) - 1) / 15;
+    panel[Parameter::spaceMix] = std::min(5.0f, 12.3f * taper * std::exp2(send / 5 - 1));
+}
+
 AmplifierControls Panel::amplifier() const noexcept SILVERLAND_NONBLOCKING {
     const Panel& panel = *this;
     return {.treble = panel[Parameter::treble],
@@ -38,8 +56,6 @@ AmplifierControls Panel::amplifier() const noexcept SILVERLAND_NONBLOCKING {
             .bright = isOn(Parameter::bright),
             .mid = isOn(Parameter::mid),
             .deep = isOn(Parameter::deep),
-            .reverbSend = panel[Parameter::reverbSend],
-            .reverbReturn = panel[Parameter::reverbReturn],
             .contour = panel[Parameter::contour],
             .dirty = isOn(Parameter::dirty),
             .gain = panel[Parameter::gain],

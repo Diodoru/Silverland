@@ -4,7 +4,6 @@
 #include "silverland/dsp/PassiveNetwork.h"
 #include "silverland/dsp/PowerStage.h"
 #include "silverland/dsp/Realtime.h"
-#include "silverland/dsp/SpringTank.h"
 #include "silverland/dsp/TriodeStage.h"
 
 #include <array>
@@ -12,7 +11,8 @@
 
 namespace silverland {
 
-/// The front panel, in the order of the Dirty Wonderland. Knobs go from 0 to 10.
+/// The front panel, in the order of the Dirty Wonderland. Knobs go from 0 to 10. Its spring reverb
+/// is a mode of the StudioReverb (docs/adr/0007-une-seule-reverb.md).
 struct AmplifierControls {
     float treble = 5.0f;
     float middle = 5.0f;
@@ -20,8 +20,6 @@ struct AmplifierControls {
     bool bright = false;
     bool mid = false;
     bool deep = false;
-    float reverbSend = 5.0f;
-    float reverbReturn = 0.0f;
     float contour = 5.0f; // flat half way, darker below, brighter above
     bool dirty = false;   // both switches of the back of the amplifier
     float gain = 5.0f;
@@ -68,15 +66,14 @@ private:
     /// Position of every control, from 0 to 1.
     struct Positions {
         double treble, middle, bass, bright, mid, deep;
-        double reverbSend, reverbReturn, contour, dirty, gain, master, play;
+        double contour, dirty, gain, master, play;
     };
-    static constexpr std::size_t controlCount = 13;
+    static constexpr std::size_t controlCount = 11;
     static_assert(sizeof(Positions) == controlCount * sizeof(double));
 
     void moveControls() noexcept SILVERLAND_NONBLOCKING;
     void configure() noexcept SILVERLAND_NONBLOCKING;
     double processVolts(double guitar) noexcept SILVERLAND_NONBLOCKING;
-    double reverbReturn(double plate) noexcept SILVERLAND_NONBLOCKING;
 
     double m_sampleRate = 48000.0;
     Oversampler m_oversampler;
@@ -90,21 +87,6 @@ private:
     TriodeStage m_third;
     PassiveNetwork<8, 6> m_masterNetwork;
     PowerStage m_power;
-
-    // The reverb runs at the rate of the host: nothing above 4 kHz ever comes out of the springs.
-    SpringTank m_tank;
-    double m_sendGain = 0.0;
-    double m_returnGain = 0.0;
-    bool m_reverbIsOn = false;
-    double m_sendCoefficient = 0.0;
-    double m_sendLows = 0.0;
-    double m_fadeCoefficient = 0.0;
-    double m_sendFade = 1.0;
-    double m_returnCoefficient = 0.0;
-    double m_returnLows = 0.0;
-    double m_sendSum = 0.0;
-    double m_returnVolts = 0.0;
-    double m_returnStep = 0.0;
 
     std::array<double, controlCount> m_targets{};
     std::array<double, controlCount> m_positions{};

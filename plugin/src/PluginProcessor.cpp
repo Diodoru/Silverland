@@ -3,7 +3,9 @@
 #include "PluginEditor.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <utility>
 
@@ -20,7 +22,8 @@ const juce::Identifier editorWidthProperty{"editorWidth"};
 
 /// Raise it when the meaning of a saved value changes, and convert older states on load.
 /// 2: one Dirty switch instead of two; no more presence, sag, choice of cabinet or file.
-constexpr int stateVersion = 2;
+/// 3: the springs of the amplifier are a mode of the reverb in the rack.
+constexpr int stateVersion = 3;
 
 constexpr int microphoneChecksPerSecond = 15;
 
@@ -29,6 +32,9 @@ constexpr int versionHint = 1;
 
 /// Just under full scale: a converter that clips stays at its highest code, a hair below 1.
 constexpr float clippingLevel = 0.999f;
+
+/// The curtain is down: 40 dB lower, after 50 ms.
+constexpr float curtainDown = 0.01f;
 
 juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -73,18 +79,44 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
 /// be shown to the host and written again at every save. A parameter without a value is one that
 /// did not exist when the project was saved: it takes its default.
 void convert(juce::ValueTree& state) {
-    if (static_cast<int>(state.getProperty(stateVersionProperty, 1)) < 2) {
-        const auto wasOn = [&](const char* id) {
-            return static_cast<float>(state.getChildWithProperty("id", id)["value"]) >= 0.5f;
-        };
-        juce::ValueTree dirty("PARAM");
-        dirty.setProperty("id", silverland::spec(Parameter::dirty).id, nullptr);
-        dirty.setProperty("value", wasOn("dirty_preamp") || wasOn("dirty_power") ? 1.0 : 0.0,
-                          nullptr);
-        state.appendChild(dirty, nullptr);
-        for (const char* gone : {"cabinet", "presence", "dirty_preamp", "dirty_power", "sag",
-                                 "cabinet_model", "microphone"})
-            state.removeChild(state.getChildWithProperty("id", gone), nullptr);
+    const int version = state.getProperty(stateVersionProperty, 1);
+    const auto read = [&](const char* id, float fallback) {
+        const auto child = state.getChildWithProperty("id", id);
+        return child.hasProperty("value") ? static_cast<float>(child["value"]) : fallback;
+    };
+    const auto write = [&](Parameter parameter, float value) {
+        const char* id = silverland::spec(parameter).id;
+        auto child = state.getChildWithProperty("id", id);
+        if (!child.isValid()) {
+            child = juce::ValueTree("PARAM");
+            child.setProperty("id", id, nullptr);
+            state.appendChild(child, nullptr);
+        }
+        child.setProperty("value", static_cast<double>(value), nullptr);
+    };
+    const auto remove = [&](std::initializer_list<const char*> ids) {
+        for (const char* id : ids)
+            state.removeChild(state.getChildWithProperty("id", id), nullptr);
+    };
+    if (version < 2) {
+        const bool wasDirty =
+            read("dirty_preamp", 0.0f) >= 0.5f || read("dirty_power", 0.0f) >= 0.5f;
+        write(Parameter::dirty, wasDirty ? 1.0f : 0.0f);
+        remove({"cabinet", "presence", "dirty_preamp", "dirty_power", "sag", "cabinet_model",
+                "microphone"});
+    }
+    if (version < 3) {
+        constexpr std::array rack{Parameter::spaceOn,       Parameter::spaceMode,
+                                  Parameter::spacePreDelay, Parameter::spaceDecay,
+                                  Parameter::spaceLowCut,   Parameter::spaceHighCut,
+                                  Parameter::spaceMix};
+        Panel panel;
+        for (const Parameter parameter : rack)
+            panel[parameter] = read(silverland::spec(parameter).id, panel[parameter]);
+        panel.moveSpringsToTheRack(read("dwell", 5.0f), read("reverb", 0.0f));
+        for (const Parameter parameter : rack)
+            write(parameter, panel[parameter]);
+        remove({"dwell", "reverb"});
     }
     for (const auto& spec : silverland::parameterSpecs) {
         auto child = state.getChildWithProperty("id", spec.id);
@@ -171,7 +203,18 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     for (auto& guard : m_effectGuards)
         guard.prepare(sampleRate);
     m_output.prepare(sampleRate);
+    m_curtain.prepare(sampleRate);
+    // Nothing plays yet: a sound chosen before needs no curtain.
+    [[maybe_unused]] const bool hadChanged = m_presets.takeSoundChange();
+    raiseCurtain();
+    m_curtain.reset();
+    m_curtainGain = 1.0f;
     m_wasBypassed = false;
+}
+
+void PluginProcessor::raiseCurtain() noexcept {
+    m_soundIsChanging = false;
+    m_curtain.setTarget(1.0f);
 }
 
 void PluginProcessor::reset() {
@@ -211,7 +254,17 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (std::exchange(m_wasBypassed, false))
         reset();
 
-    updateControls();
+    if (m_presets.takeSoundChange()) {
+        m_soundIsChanging = true;
+        m_curtain.setTarget(0.0f);
+    }
+    // Until the curtain is down, the former sound plays on with its own settings.
+    if (m_soundIsChanging && m_curtainGain < curtainDown) {
+        reset();
+        raiseCurtain();
+    }
+    if (!m_soundIsChanging)
+        updateControls();
 
     // A host should never exceed the block size it announced. If one does, cut the block instead
     // of writing past the end of the buffers.
@@ -265,7 +318,8 @@ void PluginProcessor::processStereo(std::span<float> left, std::span<float> righ
     }
 
     for (std::size_t i = 0; i < left.size(); ++i) {
-        const float gain = m_output.next();
+        m_curtainGain = m_curtain.next();
+        const float gain = m_output.next() * m_curtainGain;
         left[i] *= gain;
         right[i] *= gain;
     }

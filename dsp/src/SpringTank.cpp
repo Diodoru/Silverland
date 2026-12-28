@@ -16,12 +16,14 @@ constexpr float dispersion = 0.62f;
 /// are shorter and all different, which fills the silence that would follow it.
 constexpr std::array<double, 4> thereSeconds{0.0331, 0.0367, 0.0397, 0.0433};
 constexpr std::array<double, 4> backSeconds{0.0173, 0.0229, 0.0293, 0.0347};
-/// What is left of the amplitude after a round trip.
-constexpr float roundTripGain = 0.89f;
+/// What the chains of filters and the damping add to it for the low mids.
+constexpr double dispersionSeconds = 0.0022;
 /// The highs die first.
 constexpr double dampingHertz = 3200.0;
-/// The transducers pick up the springs with opposite signs, so that they do not add up at first.
-constexpr std::array<float, 4> pickup{0.5f, -0.5f, 0.5f, -0.5f};
+/// Each side picks up the springs with its own signs. They do not add up at first, and seen over
+/// the four springs the two sides have nothing in common.
+constexpr std::array<std::array<float, 4>, 2> pickup{
+    {{0.5f, -0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f, -0.5f}}};
 
 } // namespace
 
@@ -30,6 +32,7 @@ SpringTank::SpringTank() {
 }
 
 void SpringTank::prepare(double sampleRate) {
+    m_sampleRate = sampleRate;
     // An all-pass chain in z^-k repeats its band k times: only the first one, up to the transition,
     // is kept. The part of k that is not whole is made by a first-order all-pass filter.
     const double stretch = sampleRate / (2 * transitionHertz);
@@ -60,9 +63,18 @@ void SpringTank::prepare(double sampleRate) {
         return filter;
     };
     // Sixth-order Butterworth: silent where the chain repeats itself.
-    m_output = {lowPass(3900.0, 0.5176), lowPass(3900.0, 0.7071), lowPass(3900.0, 1.9319)};
+    for (auto& side : m_output)
+        side = {lowPass(3900.0, 0.5176), lowPass(3900.0, 0.7071), lowPass(3900.0, 1.9319)};
     m_damping = static_cast<float>(1 - std::exp(-2 * std::numbers::pi * dampingHertz / sampleRate));
+    setDecay(m_decay);
     reset();
+}
+
+void SpringTank::setDecay(double seconds) noexcept SILVERLAND_NONBLOCKING {
+    m_decay = seconds;
+    for (std::size_t s = 0; s < springCount; ++s)
+        m_kept[s] = static_cast<float>(
+            std::pow(10.0, -3 * (thereSeconds[s] + backSeconds[s] + dispersionSeconds) / seconds));
 }
 
 void SpringTank::reset() noexcept SILVERLAND_NONBLOCKING {
@@ -73,10 +85,11 @@ void SpringTank::reset() noexcept SILVERLAND_NONBLOCKING {
         std::ranges::fill(way->travel, Lanes{});
         way->position = 0;
     }
-    for (Filter& filter : m_output) {
-        filter.state1 = 0.0f;
-        filter.state2 = 0.0f;
-    }
+    for (auto& side : m_output)
+        for (Filter& filter : side) {
+            filter.state1 = 0.0f;
+            filter.state2 = 0.0f;
+        }
     m_dampingState = {};
     m_returning = {};
     m_time = 0;
@@ -118,17 +131,18 @@ SpringTank::Lanes SpringTank::travel(Way& way, const Lanes& lanes) noexcept SILV
     return arriving;
 }
 
-float SpringTank::process(float input) noexcept SILVERLAND_NONBLOCKING {
+std::array<float, 2> SpringTank::process(float input) noexcept SILVERLAND_NONBLOCKING {
     Lanes lanes;
     for (std::size_t s = 0; s < springCount; ++s)
         lanes[s] = input + m_returning[s];
     disperse(m_there, lanes);
     lanes = travel(m_there, lanes);
 
-    float heard = 0.0f;
+    std::array<float, 2> heard{};
     float sum = 0.0f;
     for (std::size_t s = 0; s < springCount; ++s) {
-        heard += pickup[s] * lanes[s];
+        heard[0] += pickup[0][s] * lanes[s];
+        heard[1] += pickup[1][s] * lanes[s];
         sum += lanes[s];
     }
 
@@ -139,12 +153,13 @@ float SpringTank::process(float input) noexcept SILVERLAND_NONBLOCKING {
     lanes = travel(m_back, lanes);
     for (std::size_t s = 0; s < springCount; ++s) {
         m_dampingState[s] += m_damping * (lanes[s] - m_dampingState[s]);
-        m_returning[s] = -roundTripGain * m_dampingState[s];
+        m_returning[s] = -m_kept[s] * m_dampingState[s];
     }
     ++m_time;
 
-    for (Filter& filter : m_output)
-        heard = filter.process(heard);
+    for (std::size_t side = 0; side < 2; ++side)
+        for (Filter& filter : m_output[side])
+            heard[side] = filter.process(heard[side]);
     return heard;
 }
 

@@ -43,12 +43,10 @@ AmpView::AmpView(PluginProcessor& processor, Pictures& pictures) : View(pictures
         Parameter parameter;
         const char* help;
     };
-    constexpr std::array<Entry, 8> knobs{{
+    constexpr std::array<Entry, 6> knobs{{
         {Parameter::treble, "Aigus. Au-dessus de 7 les graves reculent : c'est le circuit."},
         {Parameter::middle, "Médiums. À zéro, le son se creuse. Monte-les pour percer."},
         {Parameter::bass, "Graves. Baisse-les quand tu montes le Gain, pour rester ferme."},
-        {Parameter::reverbSend, "Force envoyée dans les ressorts : la profondeur de la reverb."},
-        {Parameter::reverbReturn, "Niveau de la reverb à ressorts. À zéro, elle est coupée."},
         {Parameter::contour, "Neutre à 5. À gauche, moins d'aigus. À droite, moins de graves."},
         {Parameter::gain, "Saturation du préampli. Clean vers 3, du grain vers 5, crunch au-delà."},
         {Parameter::master, "Volume de l'ampli. Haut, les lampes de puissance saturent aussi."},
@@ -69,7 +67,8 @@ AmpView::AmpView(PluginProcessor& processor, Pictures& pictures) : View(pictures
         state, Parameter::dirty,
         "Sature bien plus tôt et plus fort : crunch dès Gain 2, lead vers 5. Baisse OUTPUT avant.",
         pictures.ampOn(), square(dirty, 25));
-    constexpr const char* standbyHelp = "En bas, l'ampli est en veille : plus aucun son.";
+    constexpr const char* standbyHelp =
+        "En bas, l'ampli est en veille : il se tait. L'écho et la reverb finissent de sonner.";
     make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(standby, 25));
     make<SceneSwitch>(state, Parameter::play, standbyHelp, pictures.ampOn(), square(lamp, 14),
                       34.0f);
@@ -236,23 +235,25 @@ RackView::RackView(PluginProcessor& processor, Pictures& pictures)
         wasDown = tapButton.isDown();
     };
 
-    showValue(
-        make<Selector>(state, Parameter::spaceMode,
-                       "Room : petite pièce. Plate : dense. Hall : vaste. Shimmer : une octave "
-                       "flotte derrière.",
-                       reverbMode, -105.0f, 105.0f));
+    showValue(make<Selector>(
+        state, Parameter::spaceMode,
+        "Room : petite pièce. Plate : dense. Hall : vaste. Shimmer : une octave flotte. "
+        "Spring : les ressorts de l'ampli d'origine.",
+        reverbMode, -reverbModeSpread, reverbModeSpread));
     constexpr std::array<Entry, 5> faders{{
         {Parameter::spacePreDelay, "Silence avant la reverb. Plus long, l'attaque reste nette."},
         {Parameter::spaceDecay, "Durée de la reverb."},
         {Parameter::spaceLowCut,
          "Coupe les graves de la reverb. Monte-le si ça devient brouillon."},
-        {Parameter::spaceHighCut, "Coupe ses aigus. Bas, elle est sombre et discrète."},
+        {Parameter::spaceHighCut,
+         "Coupe ses aigus. Bas, elle est sombre et discrète. Les ressorts n'en ont presque pas."},
         {Parameter::spaceMix, "Dose de reverb. Ta guitare garde son niveau jusqu'à 5."},
     }};
     for (std::size_t i = 0; i < faders.size(); ++i)
         showValue(
             make<Fader>(state, faders[i].parameter, faders[i].help, faderX[i], pictures.fader()));
-    make<SceneSwitch>(state, Parameter::spaceOn, "Allume la reverb studio.", pictures.rackOn(),
+    make<SceneSwitch>(state, Parameter::spaceOn,
+                      "Allume la reverb. Éteinte, il n'y en a plus du tout.", pictures.rackOn(),
                       square(reverbPower, buttonHalf + 2), 20.0f);
 }
 
@@ -413,8 +414,9 @@ void RackView::paintReverbDisplay(juce::Graphics& graphics) const {
     const bool isOn = value(Parameter::spaceOn) >= 0.5f;
     const auto colour = Theme::ice.withAlpha(isOn ? 1.0f : 0.32f);
 
-    const auto mode =
-        static_cast<std::size_t>(std::clamp(juce::roundToInt(value(Parameter::spaceMode)), 0, 3));
+    const auto mode = static_cast<std::size_t>(
+        std::clamp(juce::roundToInt(value(Parameter::spaceMode)), 0,
+                   static_cast<int>(silverland::spaceModeNames.size()) - 1));
     graphics.setColour(colour);
     graphics.setFont(Theme::label(23));
     graphics.drawText(juce::String(silverland::spaceModeNames[mode]).toUpperCase(),

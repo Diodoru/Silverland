@@ -215,7 +215,8 @@ void addRoom(inout float2 scene, float3 p) {
 
 #if defined(SCENE_AMP)
 
-static const float knobX[8] = {KNOB_X};
+static const int KNOBS = 6;
+static const float knobX[KNOBS] = {KNOB_X};
 static const float switchX[3] = {SWITCH_X};
 
 void addAmplifier(inout float2 scene, float3 p) {
@@ -284,7 +285,7 @@ void addAmplifier(inout float2 scene, float3 p) {
         add(scene, controls, CHROME);
     } else {
         float3 nearest = 1e3;
-        [loop] for (int i = 0; i < 8; ++i) {
+        [loop] for (int i = 0; i < KNOBS; ++i) {
             float3 q = p - float3(toWorld(float2(knobX[i], KNOB_Y)), 0);
             if (abs(q.x) < abs(nearest.x))
                 nearest = q;
@@ -761,7 +762,7 @@ Surface describe(float3 p, float material, float3 view) {
     } else if (id == TURNED) {
 #if defined(SCENE_AMP)
         float2 centre = 1e3;
-        [loop] for (int i = 0; i < 8; ++i) {
+        [loop] for (int i = 0; i < KNOBS; ++i) {
             float2 c = toWorld(float2(knobX[i], KNOB_Y));
             if (length(p.xy - c) < length(p.xy - centre))
                 centre = c;

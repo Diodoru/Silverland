@@ -43,6 +43,10 @@ struct Panel {
         return static_cast<int>((*this)[parameter] + 0.5f);
     }
 
+    /// Until version 0.4 the amplifier had springs of its own, with a send and a return, from 0 to
+    /// 10. They become the reverb of the rack, unless another one is already on.
+    void moveSpringsToTheRack(float formerSend, float formerReturn) noexcept;
+
     [[nodiscard]] AmplifierControls amplifier() const noexcept SILVERLAND_NONBLOCKING;
     /// Without a tempo, a synchronised echo keeps the time of its knob.
     [[nodiscard]] EchoControls echo(double beatsPerMinute) const noexcept SILVERLAND_NONBLOCKING;

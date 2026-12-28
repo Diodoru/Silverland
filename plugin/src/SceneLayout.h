@@ -18,12 +18,12 @@ struct Point {
 namespace amp {
 inline constexpr float knobRadius = 27.0f;
 inline constexpr float knobY = 345.0f;
-/// Treble, middle, bass, send, return, contour, gain, master.
-inline constexpr std::array<float, 8> knobX{212, 284, 356, 428, 500, 572, 716, 788};
+/// Treble, middle, bass, contour, then gain and master after the dirty switch.
+inline constexpr std::array<float, 6> knobX{212, 308, 404, 500, 692, 788};
 inline constexpr float switchY = 274.0f;
 /// Bright, mid, deep: above treble, middle and bass.
-inline constexpr std::array<float, 3> switchX{212, 284, 356};
-inline constexpr Point dirty{644, 330};
+inline constexpr std::array<float, 3> switchX{212, 308, 404};
+inline constexpr Point dirty{596, 330};
 inline constexpr Point standby{950, 330};
 inline constexpr Point lamp{994, 330};
 inline constexpr Point jack{140, 330};
@@ -53,6 +53,8 @@ inline constexpr std::array<float, 4> vuMeter{136, 196, 336, 336};
 inline constexpr std::array<float, 4> echoDisplay{136, 358, 336, 446};
 
 inline constexpr Point reverbMode{448, 584};
+/// Its five positions, in degrees from the top.
+inline constexpr float reverbModeSpread = 110.0f;
 /// Pre-delay, decay, low cut, high cut, mix.
 inline constexpr std::array<float, 5> faderX{584, 664, 744, 824, 904};
 inline constexpr float faderTop = 526.0f;

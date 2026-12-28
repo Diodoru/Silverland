@@ -160,14 +160,13 @@ void scaleMarks(HDC context, float scale, float x, float y, float radius, float 
 std::vector<Label> ampLabels() {
     using namespace scene::amp;
     std::vector<Label> labels;
-    constexpr std::array<const wchar_t*, 8> names{L"TREBLE", L"MIDDLE",  L"BASS", L"SEND",
-                                                  L"RETURN", L"CONTOUR", L"GAIN", L"MASTER"};
+    constexpr std::array<const wchar_t*, 6> names{L"TREBLE",  L"MIDDLE", L"BASS",
+                                                  L"CONTOUR", L"GAIN",   L"MASTER"};
     for (std::size_t i = 0; i < names.size(); ++i)
         labels.push_back({knobX[i], knobY - 44, 10.0f, names[i]});
     constexpr std::array<const wchar_t*, 3> switches{L"BRIGHT", L"MID", L"DEEP"};
     for (std::size_t i = 0; i < switches.size(); ++i)
         labels.push_back({switchX[i], switchY - 18, 8.5f, switches[i]});
-    labels.push_back({(knobX[3] + knobX[4]) / 2, knobY - 62, 10.0f, L"REVERB"});
     labels.push_back({dirty.x, dirty.y - 29, 10.0f, L"DIRTY"});
     labels.push_back({standby.x, standby.y - 29, 8.5f, L"PLAY"});
     labels.push_back({standby.x, standby.y + 30, 8.5f, L"STANDBY"});
@@ -181,12 +180,6 @@ void drawAmpMarks(HDC context, float scale) {
     using namespace scene::amp;
     for (const float x : knobX)
         scaleMarks(context, scale, x, knobY, knobRadius + 6.5f, 1.15f);
-    // The bracket that joins the two controls of the reverb.
-    const float top = knobY - 62;
-    line(context, scale, knobX[3] - 24, top, knobX[3] + 8, top, 1.0f);
-    line(context, scale, knobX[4] - 8, top, knobX[4] + 24, top, 1.0f);
-    line(context, scale, knobX[3] - 24, top, knobX[3] - 24, top + 8, 1.0f);
-    line(context, scale, knobX[4] + 24, top, knobX[4] + 24, top + 8, 1.0f);
 }
 
 std::vector<Label> rackLabels() {
@@ -205,10 +198,11 @@ std::vector<Label> rackLabels() {
     labels.push_back({echoTap.x, echoTap.y + 38, 10.5f, L"TAP", FW_BOLD});
     labels.push_back({echoPower.x, echoPower.y + 38, 10.5f, L"POWER", FW_BOLD});
 
-    labels.push_back({reverbMode.x - 60, reverbMode.y + 32, 8.5f, L"ROOM"});
-    labels.push_back({reverbMode.x - 52, reverbMode.y - 42, 8.5f, L"PLATE"});
-    labels.push_back({reverbMode.x + 50, reverbMode.y - 42, 8.5f, L"HALL"});
-    labels.push_back({reverbMode.x + 68, reverbMode.y + 32, 8.5f, L"SHIMMER"});
+    labels.push_back({reverbMode.x - 62, reverbMode.y + 34, 8.5f, L"ROOM"});
+    labels.push_back({reverbMode.x - 64, reverbMode.y - 42, 8.5f, L"PLATE"});
+    labels.push_back({reverbMode.x, reverbMode.y - 66, 8.5f, L"HALL"});
+    labels.push_back({reverbMode.x + 71, reverbMode.y - 42, 8.5f, L"SHIMMER"});
+    labels.push_back({reverbMode.x + 66, reverbMode.y + 34, 8.5f, L"SPRING"});
     constexpr std::array<const wchar_t*, 5> faders{L"PRE-DELAY", L"DECAY", L"LOW CUT", L"HIGH CUT",
                                                    L"MIX"};
     for (std::size_t i = 0; i < faders.size(); ++i)
@@ -239,7 +233,7 @@ void drawRackMarks(HDC context, float scale) {
         }
     };
     arc(echoMode, -50, 50, 3);
-    arc(reverbMode, -105, 105, 4);
+    arc(reverbMode, -reverbModeSpread, reverbModeSpread, 5);
     for (const float x : faderX)
         for (int i = 0; i <= 10; ++i) {
             const float y = faderTop + (faderBottom - faderTop) * static_cast<float>(i) / 10;

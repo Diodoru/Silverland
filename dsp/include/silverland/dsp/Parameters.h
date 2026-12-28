@@ -44,8 +44,6 @@ enum class Parameter : std::size_t {
     bright,
     mid,
     deep,
-    reverbSend,
-    reverbReturn,
     contour,
     dirty,
     gain,
@@ -79,10 +77,12 @@ enum class Parameter : std::size_t {
 inline constexpr auto parameterCount = static_cast<std::size_t>(Parameter::count);
 
 inline constexpr std::array<const char*, 3> echoModeNames{"Simple", "Deux têtes", "Ping-pong"};
-inline constexpr std::array<const char*, 4> spaceModeNames{"Room", "Plate", "Hall", "Shimmer"};
+inline constexpr std::array<const char*, 5> spaceModeNames{"Room", "Plate", "Hall", "Shimmer",
+                                                           "Spring"};
 
-// Some identifiers are older than the names: "volume" is the gain, "dwell" and "reverb" are the
-// send and the return. They stay, or older projects would lose their settings.
+// Some identifiers are older than the names: "volume" is the gain. They stay, or older projects
+// would lose their settings. "dwell" and "reverb" belonged to the springs that were in the
+// amplifier: never use them again for something else.
 inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
     using enum ParameterSpec::Kind;
     return std::array<ParameterSpec, parameterCount>{{
@@ -94,8 +94,6 @@ inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
         {"bright", "Bright", "", 0.0f, 1.0f, 0.0f, toggle},
         {"mid_boost", "Mid", "", 0.0f, 1.0f, 0.0f, toggle},
         {"deep", "Deep", "", 0.0f, 1.0f, 0.0f, toggle},
-        {"dwell", "Reverb Send", "", 0.0f, 10.0f, 5.0f},
-        {"reverb", "Reverb Return", "", 0.0f, 10.0f, 0.0f},
         {"contour", "Contour", "", 0.0f, 10.0f, 5.0f},
         {"dirty", "Dirty", "", 0.0f, 1.0f, 0.0f, toggle},
         {"volume", "Gain", "", 0.0f, 10.0f, 5.0f},
@@ -114,7 +112,7 @@ inline constexpr std::array<ParameterSpec, parameterCount> parameterSpecs = [] {
         {"echo_width", "Echo Width", "", 0.0f, 10.0f, 5.0f},
         {"echo_mix", "Echo Mix", "", 0.0f, 10.0f, 3.0f},
         {"space_on", "Reverb", "", 0.0f, 1.0f, 0.0f, toggle},
-        {"space_mode", "Reverb Mode", "", 0.0f, 3.0f, 1.0f, choice, 0.0f, spaceModeNames},
+        {"space_mode", "Reverb Mode", "", 0.0f, 4.0f, 1.0f, choice, 0.0f, spaceModeNames},
         {"space_predelay", "Reverb Pre-Delay", "ms", 0.0f, 250.0f, 20.0f, knob, 60.0f},
         {"space_decay", "Reverb Decay", "s", 0.3f, 12.0f, 2.5f, knob, 2.5f},
         {"space_low_cut", "Reverb Low Cut", "Hz", 20.0f, 1000.0f, 150.0f, knob, 150.0f},

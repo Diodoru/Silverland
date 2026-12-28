@@ -12,14 +12,16 @@ using namespace silverland;
 
 TEST_CASE("parameter identifiers are the ones saved in projects") {
     // Changing one of them loses that setting in every project and preset already saved.
+    // "dwell" and "reverb" left with the springs of the amplifier, in version 0.5: their value goes
+    // to the reverb of the rack when an older project is opened (ADR 0007).
     constexpr std::array<const char*, parameterCount> expected{
-        "input_trim",    "output",        "treble",         "middle",     "bass",
-        "bright",        "mid_boost",     "deep",           "dwell",      "reverb",
-        "contour",       "dirty",         "volume",         "master",     "play",
-        "mic_position",  "echo_on",       "echo_mode",      "echo_time",  "echo_sync",
-        "echo_feedback", "echo_mod",      "echo_drive",     "echo_bass",  "echo_treble",
-        "echo_width",    "echo_mix",      "space_on",       "space_mode", "space_predelay",
-        "space_decay",   "space_low_cut", "space_high_cut", "space_mix"};
+        "input_trim",     "output",     "treble",         "middle",        "bass",
+        "bright",         "mid_boost",  "deep",           "contour",       "dirty",
+        "volume",         "master",     "play",           "mic_position",  "echo_on",
+        "echo_mode",      "echo_time",  "echo_sync",      "echo_feedback", "echo_mod",
+        "echo_drive",     "echo_bass",  "echo_treble",    "echo_width",    "echo_mix",
+        "space_on",       "space_mode", "space_predelay", "space_decay",   "space_low_cut",
+        "space_high_cut", "space_mix"};
     for (std::size_t i = 0; i < parameterCount; ++i)
         CHECK(std::string(parameterSpecs[i].id) == expected[i]);
 }

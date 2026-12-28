@@ -22,7 +22,7 @@ std::vector<float> impulseResponse(double rate, double seconds) {
     tank.prepare(rate);
     std::vector<float> response(static_cast<std::size_t>(seconds * rate));
     for (std::size_t i = 0; i < response.size(); ++i)
-        response[i] = tank.process(i == 0 ? 1.0f : 0.0f);
+        response[i] = tank.process(i == 0 ? 1.0f : 0.0f)[0];
     return response;
 }
 
@@ -124,10 +124,10 @@ TEST_CASE("the springs never run away, and a reset empties them") {
     float peak = 0.0f;
     for (int i = 0; i < static_cast<int>(5 * rate); ++i)
         peak = std::max(
-            peak, std::abs(tank.process(static_cast<float>(random()) / 1073741823.5f - 1.0f)));
+            peak, std::abs(tank.process(static_cast<float>(random()) / 1073741823.5f - 1.0f)[0]));
     CHECK(peak < 10.0f);
 
     tank.reset();
     for (int i = 0; i < static_cast<int>(0.2 * rate); ++i)
-        REQUIRE(tank.process(0.0f) == 0.0f);
+        REQUIRE((tank.process(0.0f) == std::array{0.0f, 0.0f}));
 }
