@@ -488,6 +488,11 @@ void render(Amplifier& amplifier, const Settings& settings) {
     writeWav(settings.at("out"), audio);
 }
 
+constexpr std::array<std::string_view, 20> knownSettings{
+    "treble", "middle", "bass",   "bright",    "mid",    "deep",   "contour",
+    "dirty",  "gain",   "master", "position",  "moving", "in",     "out",
+    "from",   "to",     "trim",   "frequency", "decay",  "cabinet"};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -499,7 +504,11 @@ int main(int argc, char** argv) {
             const auto equals = argument.find('=');
             if (equals == std::string::npos)
                 throw std::runtime_error("expected key=value, got " + argument);
-            settings[argument.substr(0, equals)] = argument.substr(equals + 1);
+            const std::string key = argument.substr(0, equals);
+            // A name typed wrong would measure the default settings, and nobody would know.
+            if (std::ranges::find(knownSettings, key) == knownSettings.end())
+                throw std::runtime_error("unknown setting: " + key);
+            settings[key] = argument.substr(equals + 1);
         }
 
         Amplifier amplifier;
