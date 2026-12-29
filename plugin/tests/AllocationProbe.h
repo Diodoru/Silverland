@@ -5,7 +5,8 @@
 /// Counts the heap allocations and releases made by the current thread while it is alive.
 ///
 /// Sees operator new and delete in every build. In MSVC debug builds it also sees malloc and free,
-/// which is what the JUCE containers use: the debug run of the tests is the complete one.
+/// which is what the JUCE containers use: the debug run of the tests is the complete one. Counts
+/// nothing with ThreadSanitizer.
 class AllocationProbe {
 public:
     AllocationProbe() noexcept;

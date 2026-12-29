@@ -10,6 +10,14 @@
 #define SILVERLAND_HAS_CRT_HOOK 0
 #endif
 
+// ThreadSanitizer brings its own operators, and two do not link. There the probe counts nothing:
+// the other builds do, and that one is after something else.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SILVERLAND_KEEPS_OPERATORS 1
+#endif
+#endif
+
 namespace {
 
 thread_local bool isActive = false;
@@ -46,7 +54,7 @@ std::size_t AllocationProbe::count() const noexcept {
 }
 
 // The debug runtime hook already sees these. Everywhere else, replace the global operators.
-#if !SILVERLAND_HAS_CRT_HOOK
+#if !SILVERLAND_HAS_CRT_HOOK && !defined(SILVERLAND_KEEPS_OPERATORS)
 
 #if defined(_MSC_VER)
 // The Microsoft headers declare these operators with annotations that are not portable.

@@ -193,7 +193,7 @@ TEST_CASE("moving a knob or a switch does not click") {
         return largestStep(std::span(samples).last(9600));
     };
     // The input crosses zero at the first of these moments, and is at its highest at the second.
-    const std::size_t moment = GENERATE(14400, 14509);
+    const auto moment = GENERATE(std::size_t{14400}, std::size_t{14509});
     Amplifier amplifier;
     auto samples = sine(110.0, 0.05, 0.6, 48000.0);
     const std::span all(samples);
