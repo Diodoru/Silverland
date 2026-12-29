@@ -7,6 +7,7 @@ juce_add_plugin(Silverland
     PLUGIN_CODE Slv1
     FORMATS VST3 Standalone
     VST3_CATEGORIES Fx Distortion
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 # The pictures of the interface, rendered by the tool in art/.
