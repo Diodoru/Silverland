@@ -2,6 +2,9 @@
 /build/
 /.deps/
 
+# Working notes, decisions and test sheets: they stay with the authors
+/docs/
+
 # Local editor files
 .vs/
 .vscode/
