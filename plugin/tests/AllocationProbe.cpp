@@ -10,20 +10,12 @@
 #define SILVERLAND_HAS_CRT_HOOK 0
 #endif
 
-// ThreadSanitizer brings its own operators, and two do not link. There the probe counts nothing:
-// the other builds do, and that one is after something else.
-#if defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define SILVERLAND_KEEPS_OPERATORS 1
-#endif
-#endif
-
 namespace {
 
 thread_local bool isActive = false;
 thread_local std::size_t events = 0;
 
-void record() noexcept {
+[[maybe_unused]] void record() noexcept {
     if (isActive)
         ++events;
 }

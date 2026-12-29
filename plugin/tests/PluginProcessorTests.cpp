@@ -456,6 +456,9 @@ TEST_CASE("processing does not allocate, whatever moves") {
 }
 
 TEST_CASE("the allocation probe works") {
+#if defined(SILVERLAND_KEEPS_OPERATORS)
+    SKIP("it counts nothing with ThreadSanitizer");
+#endif
     std::size_t allocations = 0;
     {
         const AllocationProbe probe;

@@ -2,6 +2,14 @@
 
 #include <cstddef>
 
+// ThreadSanitizer brings its own operators, and two do not link. There the probe counts nothing:
+// the other builds do, and that one is after something else.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SILVERLAND_KEEPS_OPERATORS 1
+#endif
+#endif
+
 /// Counts the heap allocations and releases made by the current thread while it is alive.
 ///
 /// Sees operator new and delete in every build. In MSVC debug builds it also sees malloc and free,
