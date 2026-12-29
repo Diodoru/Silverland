@@ -28,9 +28,6 @@ jobs:
 
   windows:
     name: Windows (${{ matrix.name }})
-    # Long, and minutes are counted on a private repository. Before each commit, tools/check.ps1 has
-    # already run on the machine of the author: here it is for a pull request, or on demand.
-    if: github.event_name != 'push'
     runs-on: windows-2022
     timeout-minutes: 180
     strategy:
@@ -52,7 +49,7 @@ jobs:
       - shell: pwsh
         run: ./tools/check.ps1 ${{ matrix.arguments }}
       - uses: actions/upload-artifact@v7
-        # On a public repository this would give the program to anyone (docs/adr/0010-installeur.md).
+        # On a public repository this would give the program to anyone: see release.yml.
         if: matrix.name == 'tests and pluginval' && github.event.repository.private
         with:
           name: Silverland-vst3
@@ -69,6 +66,9 @@ jobs:
       fail-fast: false
       matrix:
         sanitizer: [undefined, realtime]
+    defaults:
+      run:
+        shell: bash # stops when the first program of a pipe fails
     env:
       CC: clang-22
       CXX: clang++-22
@@ -77,14 +77,20 @@ jobs:
         with:
           persist-credentials: false
       - run: cmake --preset linux-core -DSILVERLAND_SANITIZER=${{ matrix.sanitizer }}
-      - run: cmake --build build/linux-core
-      - run: ctest --test-dir build/linux-core --output-on-failure --no-tests=error
+      # Goes on after an error, to show them all at once.
+      - run: cmake --build build/linux-core -- -k 0 2>&1 | tee build.log
+      - run: ctest --test-dir build/linux-core -j 4 --output-on-failure --no-tests=error 2>&1 | tee test.log
+      - if: failure()
+        run: bash tools/say-why.sh
 
   # Data races between the audio thread and the rest of the plugin.
   linux-plugin:
     name: Plugin (thread)
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash # stops when the first program of a pipe fails
     env:
       CC: clang-22
       CXX: clang++-22
@@ -98,7 +104,9 @@ jobs:
           libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev
           libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev xvfb
       - run: cmake --preset linux-plugin -DSILVERLAND_SANITIZER=thread
-      - run: cmake --build build/linux-plugin --target silverland_plugin_tests
+      - run: cmake --build build/linux-plugin --target silverland_plugin_tests -- -k 0 2>&1 | tee build.log
       - run: >
-          xvfb-run -a ctest --test-dir build/linux-plugin -R '^plugin: '
-          --output-on-failure --no-tests=error
+          xvfb-run -a ctest --test-dir build/linux-plugin -R '^plugin: ' -j 4
+          --output-on-failure --no-tests=error 2>&1 | tee test.log
+      - if: failure()
+        run: bash tools/say-why.sh
