@@ -125,6 +125,7 @@ private:
     silverland::SmoothedGain m_curtain;
     float m_curtainGain = 1.0f;
     bool m_soundIsChanging = false;
+    bool m_hasPlayed = false; // since it was prepared
     silverland::SmoothedGain m_output;
 
     /// What the tuner hears: a ring written by the audio thread and read by the window. Longer than

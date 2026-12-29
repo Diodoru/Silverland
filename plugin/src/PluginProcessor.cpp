@@ -264,6 +264,7 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maximumBlockSize) {
     m_curtain.reset();
     m_curtainGain = 1.0f;
     m_wasBypassed = false;
+    m_hasPlayed = false;
 }
 
 void PluginProcessor::raiseCurtain() noexcept {
@@ -310,9 +311,14 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     if (std::exchange(m_wasBypassed, false))
         reset();
 
+    const bool hadPlayed = std::exchange(m_hasPlayed, true);
     if (m_presets.takeSoundChange()) {
-        m_soundIsChanging = true;
-        m_curtain.setTarget(0.0f);
+        if (hadPlayed) {
+            m_soundIsChanging = true;
+            m_curtain.setTarget(0.0f);
+        } else {
+            reset(); // nothing rings yet: a render must not begin with the former sound
+        }
     }
     // Until the curtain is down, the former sound plays on with its own settings.
     if (m_soundIsChanging && m_curtainGain < curtainDown) {
@@ -467,12 +473,26 @@ void PluginProcessor::setStateInformation(const void* data, int size) {
     auto state = juce::ValueTree::fromXml(*xml);
     convert(state);
     // An undo in the host can bring another sound back while a note rings: like a choice in the
-    // menu, it must not come out at the level of the former one. Any other undo is not heard.
+    // menu, it must not come out at the level of the former one. An undo of one knob, the Output
+    // included, must leave the echo and the reverb alone.
     const auto name = state[presetProperty].toString();
-    const auto output = state.getChildWithProperty("id", silverland::spec(Parameter::output).id);
+    const Panel now = panel();
+    int moved = 0;
+    bool hasOutputMoved = false;
+    for (std::size_t i = 0; i < silverland::parameterCount; ++i) {
+        const auto& spec = silverland::parameterSpecs[i];
+        const auto parameter = static_cast<Parameter>(i);
+        const auto child = state.getChildWithProperty("id", spec.id);
+        const float value =
+            child.isValid() ? static_cast<float>(child["value"]) : spec.defaultValue;
+        if (!belongsToPresets(parameter) ||
+            std::abs(value - now.values[i]) < 0.001f * (spec.maximum - spec.minimum))
+            continue;
+        ++moved;
+        hasOutputMoved = hasOutputMoved || parameter == Parameter::output;
+    }
     const bool isOtherSound =
-        name != m_presets.currentName() ||
-        std::abs(static_cast<float>(output["value"]) - panel()[Parameter::output]) > 0.1f;
+        (moved > 0 && name != m_presets.currentName()) || (moved > 1 && hasOutputMoved);
     if (isOtherSound)
         m_presets.announceSoundChange();
     m_parameters.replaceState(state);

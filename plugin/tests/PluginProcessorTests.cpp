@@ -868,6 +868,96 @@ TEST_CASE("an undo that brings another sound back does not burst out") {
     CHECK(lowest > 0.3f * peak(after));
 }
 
+// The tail of a reverb tells whether the curtain has fallen: behind it, everything starts afresh.
+TEST_CASE("an undo only lets go of the reverb if it brings another sound back") {
+    struct Undo {
+        const char* what;
+        const char* from; // the sound that plays, then the one that comes back
+        const char* to;
+        float outputMoves;
+        float trebleMoves;
+        bool letsGo;
+    };
+    const auto undo =
+        GENERATE(Undo{"the output alone", "Cathedral", "Cathedral", 2.0f, 0.0f, false},
+                 Undo{"the treble alone", "Cathedral", "Cathedral", 0.0f, 2.0f, false},
+                 Undo{"another sound, half undone", "Cathedral", "Cathedral", 12.0f, 2.0f, true},
+                 Undo{"another sound at the same level", "Cathedral", "Autre", 0.0f, 0.0f, true});
+    CAPTURE(undo.what);
+    Fixture fixture;
+    auto& presets = fixture.plugin.presets();
+    const auto choose = [&](const juce::String& name) {
+        const auto all = presets.presets();
+        const auto found =
+            std::ranges::find_if(all, [&](const auto& preset) { return preset.name == name; });
+        REQUIRE(found != all.end());
+        presets.load(static_cast<int>(found - all.begin()));
+    };
+    // The same reverb, under another name.
+    choose("Cathedral");
+    set(fixture.plugin, Parameter::treble, 9.0f);
+    REQUIRE(presets.saveAs("Autre").wasOk());
+    choose(undo.from);
+    const float output = get(fixture.plugin, Parameter::output);
+    choose(undo.to);
+    set(fixture.plugin, Parameter::output, output - undo.outputMoves);
+    set(fixture.plugin, Parameter::treble,
+        get(fixture.plugin, Parameter::treble) - undo.trebleMoves);
+    juce::MemoryBlock former;
+    fixture.plugin.getStateInformation(former);
+
+    choose(undo.from);
+    fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    render(fixture.plugin, pluck(24000, 0.2f));
+    const float tail = peak(render(fixture.plugin, silence(4800)));
+    REQUIRE(tail > 0.001f);
+    fixture.plugin.setStateInformation(former.getData(), static_cast<int>(former.getSize()));
+    const auto after = render(fixture.plugin, silence(19200));
+    const float rest = peak({after.begin() + 9600, after.end()});
+    if (undo.letsGo)
+        CHECK(rest < 0.001f * tail);
+    else
+        CHECK(rest > 0.2f * tail);
+}
+
+TEST_CASE("a project that comes after the first preparation is heard from its first note") {
+    Fixture fixture;
+    fixture.plugin.presets().load(20);
+    set(fixture.plugin, Parameter::gain, 3.0f);
+    juce::MemoryBlock project;
+    fixture.plugin.getStateInformation(project);
+    const auto play = [&](bool isPreparedFirst) {
+        const auto plugin = std::make_unique<PluginProcessor>(fixture.presetFolder.folder());
+        plugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
+        if (isPreparedFirst)
+            plugin->prepareToPlay(sampleRate, blockSize);
+        plugin->setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+        if (!isPreparedFirst)
+            plugin->prepareToPlay(sampleRate, blockSize);
+        return render(*plugin, pluck(4800));
+    };
+    const auto expected = play(false);
+    CHECK(peak(expected) > 0.001f);
+    CHECK(peak({expected.begin(), expected.begin() + 480}) > 0.0f);
+    // The microphone may still be on its way: the level of each hundredth of a second is enough.
+    const auto heard = play(true);
+    for (std::ptrdiff_t start = 480; start + 480 <= 4800; start += 480) {
+        const float wanted = peak({expected.begin() + start, expected.begin() + start + 480});
+        const float got = peak({heard.begin() + start, heard.begin() + start + 480});
+        CAPTURE(start, wanted, got);
+        CHECK(std::abs(juce::Decibels::gainToDecibels(got / wanted)) < 3.0f);
+    }
+}
+
+TEST_CASE("the place of the microphone cannot be automated") {
+    Fixture fixture;
+    for (const auto& parameter : silverland::parameterSpecs) {
+        CAPTURE(parameter.id);
+        CHECK(fixture.plugin.parameters().getParameter(parameter.id)->isAutomatable() ==
+              (&parameter != &spec(Parameter::microphonePosition)));
+    }
+}
+
 TEST_CASE("alone, the application takes the guitar input of the audio interface") {
     struct Alone {
         Alone() { set(juce::AudioProcessor::wrapperType_Standalone); }
@@ -878,21 +968,27 @@ TEST_CASE("alone, the application takes the guitar input of the audio interface"
     } const alone;
     Fixture fixture;
     REQUIRE(fixture.plugin.getMainBusNumInputChannels() == 2);
-    const auto heard = [&](int channel) {
-        fixture.plugin.prepareToPlay(sampleRate, blockSize);
+    const auto heardBy = [&](PluginProcessor& plugin, int channel) {
+        plugin.setRateAndBufferSizeDetails(sampleRate, blockSize);
+        plugin.prepareToPlay(sampleRate, blockSize);
         const auto note = pluck(blockSize);
         juce::AudioBuffer<float> buffer(2, blockSize);
         buffer.clear();
         buffer.copyFrom(channel, 0, note.data(), blockSize);
         juce::MidiBuffer midi;
-        fixture.plugin.processBlock(buffer, midi);
-        return fixture.plugin.takeLevels().input > 0.01f;
+        plugin.processBlock(buffer, midi);
+        return plugin.takeLevels().input > 0.01f;
     };
+    const auto heard = [&](int channel) { return heardBy(fixture.plugin, channel); };
     CHECK(heard(0));
     CHECK_FALSE(heard(1)); // a singer, perhaps
     fixture.plugin.chooseSoundCard(silverland::SoundCard::steinbergUr12);
     CHECK_FALSE(heard(0));
     CHECK(heard(1));
+    // And the next time it is started.
+    const auto next = std::make_unique<PluginProcessor>(fixture.presetFolder.folder());
+    CHECK_FALSE(heardBy(*next, 0));
+    CHECK(heardBy(*next, 1));
 }
 
 TEST_CASE("the gate says that it is off, and understands it") {
@@ -1005,8 +1101,10 @@ TEST_CASE("the size of the window is kept, and an undo in the host does not touc
     CHECK(editor->getWidth() == 1400);
     CHECK(editor->getHeight() == 900);
     editor->setSize(1120, 720);
+    fixture.plugin.tuningFork = 432.0f;
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     CHECK(fixture.plugin.editorWidth == 1120);
+    CHECK(fixture.plugin.tuningFork == 432.0f);
 }
 
 /// Lets the timers of the plugin and of its window run. Once per test: JUCE cannot start its loop
@@ -1101,6 +1199,7 @@ TEST_CASE("each control of the pictures turns what is written beside it") {
         } else {
             auto* button = dynamic_cast<juce::Button*>(under);
             REQUIRE(button != nullptr);
+            CHECK_FALSE(button->getMouseClickGrabsKeyboardFocus()); // Return belongs to the host
             button->setToggleState(!button->getToggleState(), juce::sendNotificationSync);
         }
         const auto after = all();
@@ -1132,6 +1231,28 @@ TEST_CASE("each button of the header does what it says") {
     press(juce::String::fromUTF8("Régler ma carte son"));
     CHECK(guide->isVisible());
     CHECK_FALSE(tuner->isVisible());
+    // The line of help stays over the veil of the panels.
+    auto& stage = *guide->getParentComponent();
+    const auto* highest = stage.getChildComponent(stage.getNumChildComponents() - 1);
+    CHECK(highest != guide);
+    CHECK(highest->getBottom() == scene::height);
+
+    // The A of the tuner is in the project: the host must know that there is something to save.
+    struct Host final : juce::AudioProcessorListener {
+        int changes = 0;
+        void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& details) override {
+            changes += details.nonParameterStateChanged ? 1 : 0;
+        }
+    } host;
+    fixture.plugin.addListener(&host);
+    auto* higher = findChild<juce::TextButton>(
+        *tuner, [](const juce::TextButton& button) { return button.getButtonText() == "+"; });
+    REQUIRE(higher != nullptr);
+    higher->onClick();
+    CHECK(fixture.plugin.tuningFork == 441.0f);
+    CHECK(host.changes == 1);
+    fixture.plugin.removeListener(&host);
 
     auto& presets = fixture.plugin.presets();
     press("Son suivant");
