@@ -28,7 +28,11 @@ sont téléchargés à la première configuration, à des versions figées et v�
 ```powershell
 powershell -ExecutionPolicy RemoteSigned -File tools\check.ps1     # tout vérifier
 powershell -ExecutionPolicy RemoteSigned -File tools\install.ps1   # installer le VST3 et l'application
+powershell -ExecutionPolicy RemoteSigned -File tools\package.ps1   # fabriquer l'installeur, pour un autre PC
 ```
+
+Un tag `v0.7.1` poussé sur GitHub fabrique le même installeur et le dépose en brouillon dans les Releases, si le
+dépôt est privé ([ADR 0010](docs/adr/0010-installeur.md)).
 
 ## Documentation
 

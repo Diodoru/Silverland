@@ -10,8 +10,8 @@ $visualStudio = Find-VisualStudio
 $cmakeFolder = Find-CMakeFolder $visualStudio
 $cmake = Join-Path $cmakeFolder 'cmake.exe'
 $ctest = Join-Path $cmakeFolder 'ctest.exe'
-# Two threads are left alone, so that the machine stays usable.
-$jobs = [Math]::Max(1, [Environment]::ProcessorCount - 2)
+# Two threads are left alone, so that the machine stays usable. The machines of GitHub only have two.
+$jobs = if ($env:CI) { [Environment]::ProcessorCount } else { [Math]::Max(1, [Environment]::ProcessorCount - 2) }
 
 if (-not $SkipFormat) {
     Invoke-Step 'Format' {
