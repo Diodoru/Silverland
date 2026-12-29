@@ -93,6 +93,7 @@ jobs:
     env:
       CC: clang-22
       CXX: clang++-22
+      TSAN_OPTIONS: second_deadlock_stack=1 history_size=7 # longer memory, whole reports
     steps:
       - uses: actions/checkout@v7
         with:
