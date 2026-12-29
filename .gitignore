@@ -2,8 +2,9 @@
 /build/
 /.deps/
 
-# Working notes, decisions and test sheets: they stay with the authors
+# Working notes, rules and test sheets: they stay with the authors
 /docs/
+/CLAUDE.md
 
 # Local editor files
 .vs/
