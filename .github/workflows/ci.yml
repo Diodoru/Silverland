@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,8 +28,11 @@ jobs:
 
   windows:
     name: Windows (${{ matrix.name }})
+    # Long, and minutes are counted on a private repository. Before each commit, tools/check.ps1 has
+    # already run on the machine of the author: here it is for a pull request, or on demand.
+    if: github.event_name != 'push'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +52,8 @@ jobs:
       - shell: pwsh
         run: ./tools/check.ps1 ${{ matrix.arguments }}
       - uses: actions/upload-artifact@v7
-        if: matrix.name == 'tests and pluginval'
+        # On a public repository this would give the program to anyone (docs/adr/0010-installeur.md).
+        if: matrix.name == 'tests and pluginval' && github.event.repository.private
         with:
           name: Silverland-vst3
           path: build/windows/plugin/Silverland_artefacts/Release/VST3

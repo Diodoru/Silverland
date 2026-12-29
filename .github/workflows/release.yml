@@ -1,0 +1,45 @@
+# Makes the installer of a version, and puts it on the page of the releases as a draft:
+#   git tag v0.7.1
+#   git push origin v0.7.1
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer
+    # Giving the program to others needs decisions that are not taken yet (docs/adr/0010-installeur.md).
+    if: github.event.repository.private
+    runs-on: windows-2022
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+      # No cache here: what is given away is built from what is downloaded and checked now.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag is the version of the project
+        shell: pwsh
+        run: |
+          $project = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'VERSION (\d+\.\d+\.\d+) LANG').Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$project") { throw "The tag is $env:GITHUB_REF_NAME, the project $project." }
+      - shell: pwsh
+        run: ./tools/check.ps1 -SkipFormat
+      - shell: pwsh
+        run: ./tools/test-installer.ps1
+      - shell: pwsh
+        run: ./tools/package.ps1
+      - name: Draft of the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $installer = Get-Item build/installer/Silverland-*.exe
+          gh release create $env:GITHUB_REF_NAME $installer.FullName --repo $env:GITHUB_REPOSITORY --title "Silverland $env:GITHUB_REF_NAME" --generate-notes --draft
+          if ($LASTEXITCODE -ne 0) { throw 'The release was not created.' }
