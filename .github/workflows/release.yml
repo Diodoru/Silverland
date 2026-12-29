@@ -13,8 +13,6 @@ permissions:
 jobs:
   installer:
     name: Installer
-    # Giving the program to others needs decisions that are not taken yet (docs/adr/0010-installeur.md).
-    if: github.event.repository.private
     runs-on: windows-2022
     timeout-minutes: 180
     permissions:

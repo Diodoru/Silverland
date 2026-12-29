@@ -42,5 +42,8 @@ powershell -ExecutionPolicy RemoteSigned -File tools\check.ps1     # build and t
 powershell -ExecutionPolicy RemoteSigned -File tools\package.ps1   # make the installer
 ```
 
-Written in C++20 with [JUCE](https://juce.com). A personal project, not affiliated with any amp or
-pedal maker.
+## License
+
+[GNU AGPL v3](LICENSE). Made in C++20 with [JUCE](https://juce.com) and
+[others](THIRD-PARTY.txt). A personal project, not affiliated with any amp or pedal maker.
+VST and ASIO are trademarks of Steinberg Media Technologies GmbH.

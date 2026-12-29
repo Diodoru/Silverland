@@ -49,8 +49,7 @@ jobs:
       - shell: pwsh
         run: ./tools/check.ps1 ${{ matrix.arguments }}
       - uses: actions/upload-artifact@v7
-        # On a public repository this would give the program to anyone: see release.yml.
-        if: matrix.name == 'tests and pluginval' && github.event.repository.private
+        if: matrix.name == 'tests and pluginval'
         with:
           name: Silverland-vst3
           path: build/windows/plugin/Silverland_artefacts/Release/VST3

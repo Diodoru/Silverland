@@ -60,6 +60,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 ; The plugin first: if a copy fails, it is not the application alone that is new.
 Source: "{#Artefacts}\VST3\Silverland.vst3\*"; DestDir: "{#Bundle}"; Flags: ignoreversion recursesubdirs
 Source: "{#Application}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\{#Name}"; Filename: "{app}\Silverland.exe"

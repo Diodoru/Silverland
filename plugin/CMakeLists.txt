@@ -53,7 +53,7 @@ silverland_strict_sources(${sources})
 
 target_compile_definitions(Silverland PUBLIC
     # Only the standalone application opens the audio interface. The ASIO sources that come with
-    # JUCE are under the GPLv3: fine for a personal build, to be reviewed before any distribution.
+    # JUCE are used under the GPLv3 (THIRD-PARTY.txt).
     JUCE_ASIO=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
