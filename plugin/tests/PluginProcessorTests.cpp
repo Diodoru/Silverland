@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <limits>
@@ -590,24 +591,66 @@ TEST_CASE("a project of the former version opens with its amplifier settings") {
     CHECK(xml->getChildByAttribute("id", "reverb") == nullptr);
 }
 
-// Proves the absence of data races only under ThreadSanitizer, in the Linux CI.
+/// Lets the timers of the plugin and of its window run. Once per test: JUCE cannot start its loop
+/// again.
+void wait(int milliseconds) {
+    juce::Timer::callAfterDelay(milliseconds,
+                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+}
+
+// Proves the absence of data races only under ThreadSanitizer, in the Linux CI. As in a host: the
+// sound has its own thread, and the window is open on the one of the messages.
 TEST_CASE("the host can save and restore while playing") {
     Fixture fixture;
-    std::atomic<bool> stop{false};
-    std::thread host([&] {
-        for (int i = 0; i < 200; ++i) {
-            juce::MemoryBlock state;
-            fixture.plugin.getStateInformation(state);
-            fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-        }
-        stop = true;
-    });
+    // Two sounds, so that each restore moves many controls, the microphone included.
+    struct Sound {
+        juce::MemoryBlock project;
+        silverland::Panel panel;
+    };
+    std::array<Sound, 2> sounds;
+    for (std::size_t i = 0; i < sounds.size(); ++i) {
+        fixture.plugin.presets().load(static_cast<int>(i));
+        fixture.plugin.getStateInformation(sounds[i].project);
+        sounds[i].panel = silverland::factoryPresets()[i].panel();
+    }
+    REQUIRE(sounds[0].panel[Parameter::microphonePosition] !=
+            sounds[1].panel[Parameter::microphonePosition]);
+    const std::unique_ptr<juce::AudioProcessorEditor> editor(fixture.plugin.createEditor());
+    dynamic_cast<PluginEditor&>(*editor).showPage(3); // the one which reads the most controls
 
+    std::atomic<bool> stop{false};
     bool healthy = true;
-    while (!stop)
-        healthy = allFinite(render(fixture.plugin, pluck(blockSize))) && healthy;
+    std::thread audio([&] {
+        while (!stop)
+            healthy = allFinite(render(fixture.plugin, pluck(blockSize))) && healthy;
+    });
+    std::size_t restored = 0;
+    std::thread host([&] {
+        while (!stop || restored < sounds.size()) { // both, however slow the computer is
+            const auto& project = sounds[restored % sounds.size()].project;
+            fixture.plugin.setStateInformation(project.getData(),
+                                               static_cast<int>(project.getSize()));
+            ++restored;
+            juce::MemoryBlock saved;
+            fixture.plugin.getStateInformation(saved);
+        }
+    });
+    wait(1000);
+    stop = true;
+    audio.join();
     host.join();
     CHECK(healthy);
+    // Nothing of the former sound is left in the last one.
+    const auto& last = sounds[(restored - 1) % sounds.size()].panel;
+    for (const auto& parameter : silverland::parameterSpecs) {
+        const auto id = static_cast<Parameter>(&parameter - silverland::parameterSpecs.data());
+        if (!belongsToPresets(id))
+            continue;
+        CAPTURE(parameter.id, restored);
+        CHECK(std::abs(get(fixture.plugin, id) - last[id]) <
+              0.001f * (parameter.maximum - parameter.minimum));
+    }
 }
 
 TEST_CASE("only mono and stereo are accepted") {
@@ -1108,14 +1151,6 @@ TEST_CASE("the size of the window is kept, and an undo in the host does not touc
     fixture.plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     CHECK(fixture.plugin.editorWidth == 1120);
     CHECK(fixture.plugin.tuningFork == 432.0f);
-}
-
-/// Lets the timers of the plugin and of its window run. Once per test: JUCE cannot start its loop
-/// again.
-void wait(int milliseconds) {
-    juce::Timer::callAfterDelay(milliseconds,
-                                [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-    juce::MessageManager::getInstance()->runDispatchLoop();
 }
 
 TEST_CASE("each control of the pictures turns what is written beside it") {
